@@ -459,9 +459,9 @@ function newPin(a, b){ var p = needPin(a, '新密碼請輸入 4 位數字。'); 
 function viewLock(v){
   var c = card(D.pinSet ? '輸入資產密碼' : '設定資產密碼'), f = el('form'), a = pinField(D.pinSet ? '4 位數密碼' : '新密碼（4 位數字）', 'pin'), b = pinField('再輸入一次', 'pin2'), err = el('p', 'err'), ok = el('button', 'primary wide', D.pinSet ? '打開' : '設定密碼'), sending = false;
   err.hidden = true; err.setAttribute('role', 'alert'); ok.style.margin = '12px 0'; f.noValidate = true;
-  if (!D.pinSet) add(f, el('p', 'small', '之後看資產都要先輸入這組密碼。你們兩位各自設定，隨時可以更換。'));
+  if (!D.pinSet) add(f, el('p', 'small', '之後看資產都要先輸入這組密碼。兩人共用一組，只要設定一次，之後兩人都可以更換。'));
   add(f, a); if (!D.pinSet) add(f, b);
-  add(f, err, ok, el('p', 'small', '離開 APP 或 5 分鐘沒有操作就會自動鎖上。忘記密碼時，到試算表的「使用者」分頁清空您那一列的密碼格，再重新設定。'));
+  add(f, err, ok, el('p', 'small', '離開 APP 或 5 分鐘沒有操作就會自動鎖上。忘記密碼時，到試算表的「使用者」分頁清空「資產密碼」那一欄，再重新設定。'));
   f.onsubmit = function(ev){
     ev.preventDefault(); if (sending) return;
     var req; try { req = D.pinSet ? ['unlock', needPin(a, '請輸入 4 位數字。')] : ['setPin', '', newPin(a, b)]; } catch (e){ if (typeof e !== 'string') throw e; err.textContent = e; err.hidden = false; return; }
