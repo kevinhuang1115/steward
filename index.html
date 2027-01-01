@@ -225,7 +225,7 @@ function call(name, args, ok, fail){
 /** 鎖上後，手機裡也不留資產資料。 */
 function hideAssets(){
   if ($('dlg').open) $('dlg').close();
-  changing = false; D.locked = true; D.items = []; D.months = []; render();
+  changing = false; D.locked = true; D.items = []; D.months = []; if (D.trip) D.trip = { balance: D.trip.balance, into: D.trip.into, spent: D.trip.spent }; render();
 }
 function lockNow(){ hideAssets(); note('資產已鎖上。'); post({ fn: 'lockAssets', token: token }).catch(function(){}); }
 var seen = Date.now();
@@ -366,6 +366,7 @@ function bars(list, total){
 var PAGES = { dash: '總覽', money: '記帳', assets: '資產', goals: '計畫' };
 function render(){
   if (!D) return;
+  fillWallet();
   $('title').textContent = page === 'dash' ? '好管家' : PAGES[page];
   var n = $('nav').firstChild; n.textContent = '';
   Object.keys(PAGES).forEach(function(p){
@@ -401,7 +402,7 @@ function viewDash(v){
   var s = el('div', 'split'); add(s, el('span', '', '資產 ' + money(t.assets)), el('span', '', '負債 ' + money(t.debts)));
   var first = D.months.filter(function(m){ return m.month === now; })[0];
   if (first){ var d = t.net - (first.assets - first.debts); add(s, el('span', '', '比月初 ' + (d > 0 ? '+' : '') + money(d))); }
-  if (!D.locked){ add(c, s); add(v, c); monthlyCard(v); }
+  if (!D.locked){ add(c, s); add(v, c); monthlyCard(v); tripCard(v); }
   monthPicker(v);
   var o = ofMonth(month); c = card(mName(month) + '收支'); var g = el('div', 'tiles');
   [['收入', money(o.income)], ['支出', money(o.expense)], [o.left < 0 ? '超支' : '結餘', money(Math.abs(o.left))], ['儲蓄率', o.income ? Math.round(o.left / o.income * 100) + '%' : '尚無收入']].forEach(function(x){ var e = el('div', 'small', x[0]); add(e, el('b', 'num', x[1])); e.lastChild.style.color = 'var(--ink)'; add(g, e); });
@@ -434,6 +435,63 @@ function goalMeter(g){
   m.setAttribute('role', 'img'); m.setAttribute('aria-label', g.name + '達成 ' + p + '%');
   add(s, el('span', '', g.name + '，' + mName(g.month)), el('span', 'num', p + '%'));
   return add(box, s, add(m, i));
+}
+
+// 旅遊錢包
+/** 由旅遊錢包支付的目標，「已準備」就是錢包餘額，先分給較早到期的。 */
+function fillWallet(){
+  var rest = D.trip ? Math.max(0, D.trip.balance) : 0, can = D.trip && D.trip.available || 0;
+  goalsByDate().forEach(function(g){
+    if (!g.wallet) return;
+    g.saved = Math.min(rest, g.target); rest -= g.saved;
+    g.can = Math.min(can, g.target - g.saved); can -= g.can;
+  });
+}
+function lines(c, list){
+  list.forEach(function(x){ var s = add(el('div', 'split'), el('span', '', x[0]), el('span', 'num', x[1])); s.style.justifyContent = 'space-between'; add(c, s); });
+}
+function toAssets(){ page = 'assets'; note(''); render(); scrollTo(0, 0); }
+function tripCard(v, full){
+  var t = D.trip, c = card(full ? '旅遊錢包' : '旅遊可用額度'); if (!t) return;
+  if (full) add(c, el('div', 'net', money(t.balance)));
+  if (full && t.balance < 0) add(c, el('p', 'err', '旅遊花費超出錢包 ' + money(-t.balance) + '。請用每月結餘補上，不要動用本金。'));
+  if (full && t.into) lines(c, [['累計撥入', money(t.into)], ['旅遊花費（記帳自動扣）', money(t.spent)]]);
+  if (D.locked) add(c, el('p', 'small', '輸入密碼後才會顯示可用額度，也才能撥款。'), btn(D.pinSet ? '輸入密碼' : '設定密碼', '', toAssets));
+  else {
+    if (!full) add(c, el('div', 'net', money(t.available))); else lines(c, [['還可以撥入', money(t.available)]]);
+    if (t.value || t.cost) lines(c, [['投資市值', money(t.value)], ['投入本金', money(t.cost)]].concat(t.used ? [['已撥到旅遊的獲利', money(t.used)]] : [], [['累計獲利', money(t.gain)]]));
+    add(c, el('p', 'small', t.gain <= 0 ? '目前沒有獲利，先不要動用投資。' : '可用額度是累計獲利的一半' + (t.used ? '，再扣掉已撥的獲利' : '') + '。另一半留著抵擋下跌。')).lastChild.style.margin = '12px 0';
+    if (t.missing) add(c, el('p', 'err', '有 ' + t.missing + ' 項投資還沒填投入本金，沒有算進來。')).lastChild.style.margin = '0 0 12px';
+    add(c, full ? btn('撥入旅遊錢包', 'primary', openTrip) : btn('看旅遊錢包', '', function(){ page = 'goals'; note(''); render(); scrollTo(0, 0); }));
+  }
+  add(v, c);
+  if (!full || D.locked || !t.list.length) return;
+  var list = el('div', 'card list');
+  t.list.forEach(function(x){ add(list, row(x.from, [x.date.slice(5).replace('-', '/'), x.name && x.name + ' ' + x.qty.toLocaleString(), x.by].filter(Boolean).join('・'), '+' + money(x.amount), false, function(){ openTripRow(x); })); });
+  add(v, add(el('h2'), el('span', '', '撥入紀錄')), list);
+}
+function invested(){ return D.items.filter(function(x){ return !x.debt && (x.mode === 'stock' || x.mode === 'fund') && x.cost !== '' && x.qty > 0; }); }
+function openTrip(){
+  var b = el('div'), own = invested(), from = field('資金來源', select((own.length ? [['賣出投資', '賣出投資（已經賣出）']] : []).concat([['配息', '配息'], ['每月結餘', '每月結餘（不是投資獲利）']])), 'tFrom');
+  var item = field('賣出哪一項', select(own.map(function(x){ return [x.id, x.name]; })), 'tItem'), qty = field('賣出數量', input('', 'decimal'), 'tQty'), amount = field('實際拿到的金額（台幣）', input('', 'numeric', { className: 'big' }), 'tAmount'), hint = el('p', 'small');
+  function cur(){ return own.filter(function(x){ return x.id === item.input.value; })[0]; }
+  function sync(){
+    var s = from.input.value === '賣出投資', x = s && cur(), n = num(qty.input.value); item.hidden = qty.hidden = !s;
+    hint.textContent = (from.input.value === '每月結餘' ? '每月結餘不受獲利額度限制。' : '最多可撥 ' + money(D.trip.available) + '。') + (x ? '現有 ' + x.qty.toLocaleString() + (x.mode === 'stock' ? ' 股' : ' 單位') + (n > 0 && n <= x.qty ? '，賣出這些約 ' + money(x.amount * n / x.qty) : '') + '。儲存後會自動扣掉數量，投入本金不用改。' : '');
+  }
+  from.input.onchange = item.input.onchange = qty.input.oninput = sync; sync();
+  add(b, from, item, qty, amount, hint, el('p', 'small', '這裡只記帳，不會替您賣出或轉帳。收到錢後再記錄，並更新銀行存款的餘額。'));
+  open({ title: '撥入旅遊錢包', body: b, save: function(){
+    var s = from.input.value === '賣出投資', r = { from: from.input.value };
+    if (s){ r.item = item.input.value; r.qty = need(needNum(qty.input.value, '請輸入賣出數量。'), '請輸入賣出數量。'); r.expected = cur(); }
+    r.amount = need(needNum(amount.input.value, '請輸入金額。'), '請輸入金額。');
+    return ['saveTrip', r];
+  } });
+}
+function openTripRow(x){
+  var b = el('div'); lines(b, [['日期', x.date], ['來源', x.from], ['金額', money(x.amount)]].concat(x.name ? [['賣出', x.name + ' ' + x.qty.toLocaleString()]] : []));
+  add(b, el('p', 'small', x.name ? '刪除後，會把賣出的數量加回這個項目。' : '刪除後，錢包會扣回這筆金額。'));
+  open({ title: '撥入紀錄', body: b, del: { name: '撥入 ' + money(x.amount), req: ['deleteTrip', x.id], undo: ['deleteTrip', x.id, true] } });
 }
 
 // 記帳
@@ -551,6 +609,7 @@ function viewAssets(v){
 // 目標
 function viewGoals(v){
   var now = D.today.slice(0, 7), av = average(), left = av ? Math.max(0, av.left) : 0, need = 0, list = goalsByDate();
+  tripCard(v, true);
   add(v, btn('＋ 新增目標', 'primary wide', function(){ openGoal(null); }));
   if (!list.length){ add(v, add(card(), el('p', '', '還沒有目標。'), el('p', 'small', '例如「紐西蘭旅行」填總費用和出發月份，「退休生活費」填每年要花多少和退休月份，APP 會算出每月要存多少。'))); return; }
   list.forEach(function(g){ need += calc(g, now).monthly; });
@@ -564,11 +623,12 @@ function viewGoals(v){
     var gap = 0, x = calc(g, now), pay = Math.min(left, x.monthly), c = card(), retire = g.type === '退休', u = el('ul'), tip = function(s){ add(u, el('li', '', s)); };
     if (av) left -= pay;
     add(c, goalMeter(g));
-    add(c, el('p', '', retire ? '每年生活費 ' + money(g.target) + '（今天的幣值），退休後 ' + g.years + ' 年，退休時需要準備 ' + money(x.fund) + '。' : '目標 ' + money(g.target) + '，已準備 ' + money(g.saved) + '。'));
+    add(c, el('p', '', retire ? '每年生活費 ' + money(g.target) + '（今天的幣值），退休後 ' + g.years + ' 年，退休時需要準備 ' + money(x.fund) + '。' : '目標 ' + money(g.target) + '，' + (g.wallet ? '旅遊錢包已有 ' : '已準備 ') + money(g.saved) + '。'));
     if (!x.gap) add(c, el('p', '', '依目前的假設已經足夠。'));
     else if (!x.n) add(c, el('p', 'err', '已到目標月份，還差 ' + money(x.gap) + '。請調整日期或金額。'));
     else {
       add(c, el('p', '', '還有 ' + x.n + ' 個月，每月需存 ' + money(x.monthly) + '。'));
+      if (g.can > 0){ var rest = calc(Object.assign({}, g, { saved: g.saved + g.can }), now); add(c, el('p', '', '投資獲利還可以撥入 ' + money(g.can) + '，撥入後' + (rest.gap ? '還差 ' + money(rest.gap) + '，每月存 ' + money(rest.monthly) + ' 就夠。' : '就足夠了。'))); }
       if (av){
         if (pay >= x.monthly - 1) tip('依平均結餘，優先存較早到期的目標後，這個目標仍然足夠。');
         else {
@@ -636,6 +696,7 @@ function openItem(x){
   var market = field('市場', select(['台股', '美股'], tw ? '台股' : '美股'), 'market'), symbol = field('代號', input(o.symbol.replace('TPE:', ''), '', { placeholder: '例如：0050', maxLength: 10 }), 'symbol');
   var sym = add(el('div', 'pair'), market, symbol), qty = field('數量', input(o.qty, 'decimal'), 'qty');
   var price = field('單位淨值', input(o.mode === 'fund' ? o.price : '', 'decimal'), 'price'), cur = field('幣別', select(['TWD', 'USD', 'JPY', 'EUR', 'CNY', 'AUD', 'ZAR', 'HKD', 'GBP'], o.currency || 'USD'), 'cur');
+  var cost = field('累計投入本金（選填，用來計算獲利）', input(o.cost, 'decimal'), 'cost');
   var kind = field('性質', select(['資產', '負債'], o.debt ? '負債' : '資產'), 'kind'), who = field('持有人', select(['夫', '妻', '共同'], o.owner), 'who');
   var cat = field('類別', select([]), 'cat'), other = field('自訂類別', input('', '', { maxLength: 20 }), 'other');
   function fillCats(sel){
@@ -644,13 +705,13 @@ function openItem(x){
     s.textContent = ''; list.concat(OTHER).forEach(function(c){ add(s, el('option', '', c)); }); s.value = list.indexOf(sel) >= 0 ? sel : list[0]; other.hidden = true;
   }
   function sync(){
-    var m = mode.input.value; amount.hidden = m !== 'manual'; sym.hidden = m !== 'stock'; qty.hidden = m === 'manual'; price.hidden = m !== 'fund'; cur.hidden = m !== 'fund' && m !== 'fx';
+    var m = mode.input.value; amount.hidden = m !== 'manual'; sym.hidden = m !== 'stock'; qty.hidden = m === 'manual'; price.hidden = m !== 'fund'; cost.hidden = m !== 'fund' && m !== 'stock'; cur.hidden = m !== 'fund' && m !== 'fx';
     qty.firstChild.textContent = { stock: '股數', fund: '單位數', fx: '外幣金額' }[m] || '數量';
   }
   mode.input.onchange = function(){ if (mode.input.value === 'fund') cur.input.value = 'TWD'; if (mode.input.value === 'fx' && cur.input.value === 'TWD') cur.input.value = 'USD'; sync(); };
   kind.input.onchange = function(){ fillCats(''); }; cat.input.onchange = function(){ other.hidden = cat.input.value !== OTHER; if (!other.hidden) other.input.focus(); };
   fillCats(o.category); sync();
-  add(b, name, mode, amount, sym, qty, price, cur, add(el('div', 'pair'), kind, who), cat, other);
+  add(b, name, mode, amount, sym, qty, price, cur, cost, add(el('div', 'pair'), kind, who), cat, other);
   open({ title: x ? '編輯項目' : '新增項目', body: b, focus: x ? null : name.input,
     save: function(){
       var m = mode.input.value, r = { name: need(name.input.value.trim(), '請輸入名稱。'), owner: who.input.value, debt: kind.input.value === '負債', mode: m, category: need(cat.input.value === OTHER ? other.input.value.trim() : cat.input.value, '請輸入自訂類別。') };
@@ -658,6 +719,7 @@ function openItem(x){
       else { r.qty = needNum(qty.input.value, '請輸入正確的' + qty.firstChild.textContent + '。'); r.currency = cur.input.value; }
       if (m === 'fund') r.price = needNum(price.input.value, '請輸入單位淨值。');
       if (m === 'stock'){ var s = need(symbol.input.value.trim().toUpperCase(), '請輸入代號。'), t = market.input.value === '台股'; r.symbol = (t ? 'TPE:' : '') + s; r.currency = t ? 'TWD' : 'USD'; }
+      if (m === 'fund' || m === 'stock') r.cost = cost.input.value.trim() === '' ? '' : needNum(cost.input.value, '投入本金請輸入 0 以上的數字。');
       return ['saveItem', x ? x.id : '', r, x];
     },
     del: x && { name: x.name, req: ['deleteItem', x.id, x], undo: ['restoreItem', x.id] } });
@@ -665,11 +727,13 @@ function openItem(x){
 /** 點資產項目後，只輸入會變動的數字。其他欄位在「編輯其他資料」。 */
 function openUpdate(x){
   var b = el('div'), at = 0, list = x.mode === 'manual' ? [['amount', x.debt ? '目前欠款（台幣）' : '目前金額（台幣）']] : x.mode === 'fund' ? [['qty', '單位數'], ['price', '單位淨值' + (x.currency === 'TWD' ? '' : '（' + x.currency + '）')]] : [['qty', x.mode === 'stock' ? '股數' : '目前餘額（' + x.currency + '）']];
+  if (!x.debt && (x.mode === 'stock' || x.mode === 'fund')) list.push(['cost', '累計投入本金' + (x.currency === 'TWD' ? '' : '（' + x.currency + '）')]);
+  var warned = false;
   list.forEach(function(f, i){
     f.v = String(x[f[0]]); f.fresh = true; f.box = btn('', 'val', function(){ at = i; f.fresh = true; draw(); });
     f.out = el('b', 'num'); add(b, add(f.box, el('span', 'small', f[1]), f.out));
   });
-  function draw(){ list.forEach(function(f, i){ var p = f.v.split('.'); f.out.textContent = Number(p[0] || 0).toLocaleString() + (p.length > 1 ? '.' + p[1] : ''); f.box.setAttribute('aria-pressed', i === at); }); }
+  function draw(){ list.forEach(function(f, i){ var p = f.v.split('.'); f.out.textContent = f.v === '' && f[0] === 'cost' ? '還沒填' : Number(p[0] || 0).toLocaleString() + (p.length > 1 ? '.' + p[1] : ''); f.box.setAttribute('aria-pressed', i === at); }); }
   function press(k){
     var f = list[at], s = f.fresh && k !== '⌫' ? '' : f.v; f.fresh = false; $('dErr').hidden = true;
     if (k === '⌫') s = s.slice(0, -1); else if (k !== '.' || (s.indexOf('.') < 0 && f[0] !== 'amount')) s += k;
@@ -680,7 +744,8 @@ function openUpdate(x){
   var more = btn('編輯其他資料或刪除', 'wide', function(){ $('dlg').close(); openItem(x); }); more.style.margin = '8px 0 0'; add(b, more);
   open({ title: x.name, body: b, saveText: '更新', press: press, focus: list[0].box, save: function(){
     var o = { id: x.id, expected: x };
-    list.forEach(function(f){ if (f.v === '' || f.v === '.') throw '請輸入' + f[1] + '。'; o[f[0]] = Number(f.v); });
+    list.forEach(function(f){ if (f.v === '' && f[0] === 'cost') return; if (f.v === '' || f.v === '.') throw '請輸入' + f[1] + '。'; o[f[0]] = Number(f.v); });
+    if (x.cost !== '' && o.qty > x.qty && o.cost === x.cost && !warned){ warned = true; throw '數量增加了。如果是新投入的錢，請把投入本金也加上去；如果是配股，再按一次「更新」。'; }
     return ['saveMonthly', [o]];
   }, done: function(r){ note('已更新「' + x.name + '」。' + (r.failed && r.failed.length ? '這些股價或匯率沒有更新成功，保留原值：' + r.failed.join('、') : '')); } });
 }
@@ -718,14 +783,16 @@ function openGoal(g){
   var b = el('div'), o = g || { type: '單次', name: '', target: '', month: addMonths(D.today.slice(0, 7), 9), saved: 0, rate: 2, inflation: 2, years: 25, other: 0 };
   var type = field('目標類型', select([['單次', '單次支出，例如旅行、買車'], ['退休', '退休後每年的生活費']], o.type), 'gType'), name = field('名稱', input(o.name, '', { maxLength: 40, placeholder: '例如：紐西蘭旅行' }), 'gName');
   var target = field('', input(o.target, 'numeric', { className: 'big' }), 'gTarget'), mon = field('', input(o.month, '', { type: 'month' }), 'gMonth'), saved = field('已經準備好的金額', input(o.saved, 'numeric'), 'gSaved');
+  var pay = field('用什麼錢支付', select([['', '自己存（填已準備的金額）'], ['w', '旅遊錢包（投資獲利）']], o.wallet ? 'w' : ''), 'gPay');
   var years = field('退休後要支應幾年', input(o.years || 25, 'numeric'), 'gYears'), other = field('退休後每年其他收入（勞保、年金等）', input(o.other, 'numeric'), 'gOther'), rate = field('假設年報酬率 %', input(o.rate, 'decimal'), 'gRate'), inf = field('假設通膨率 %', input(o.inflation, 'decimal'), 'gInf');
   var extra = add(el('div'), years, other, add(el('div', 'pair'), rate, inf), el('p', 'small', '報酬率和通膨率只是假設，可以改成您認為合理的數字。'));
-  function sync(){ var r = type.input.value === '退休'; extra.hidden = !r; target.firstChild.textContent = r ? '每年生活費（用今天的幣值）' : '需要的總金額'; mon.firstChild.textContent = r ? '預計退休年月' : '需要用錢的年月'; }
-  type.input.onchange = sync; sync(); add(b, type, name, target, mon, saved, extra);
+  function sync(){ var r = type.input.value === '退休'; extra.hidden = !r; pay.hidden = r; saved.hidden = !r && pay.input.value === 'w'; target.firstChild.textContent = r ? '每年生活費（用今天的幣值）' : '需要的總金額'; mon.firstChild.textContent = r ? '預計退休年月' : '需要用錢的年月'; }
+  type.input.onchange = pay.input.onchange = sync; sync(); add(b, type, name, target, mon, pay, saved, extra);
   open({ title: g ? '編輯目標' : '新增目標', body: b, save: function(){
     var r = type.input.value === '退休', x = { type: type.input.value, name: need(name.input.value.trim(), '請輸入名稱。'), target: need(needNum(target.input.value, '請輸入金額。'), '請輸入金額。'), month: need(mon.input.value, '請選擇年月。'), saved: needNum(saved.input.value || '0', '已準備的金額不正確。'), rate: 0, inflation: 0, years: 0, other: 0 };
     if (!/^20\d\d-(0[1-9]|1[0-2])$/.test(x.month)) throw '年月請輸入像 2027-10 的格式。';
     if (r){ x.years = needNum(years.input.value, '請輸入年數。'); x.other = needNum(other.input.value || '0', '其他收入不正確。'); x.rate = needNum(rate.input.value, '請輸入年報酬率。'); x.inflation = needNum(inf.input.value, '請輸入通膨率。'); }
+    else if (pay.input.value === 'w'){ x.wallet = true; x.saved = 0; }
     return ['saveGoal', g ? g.id : '', x];
   }, del: g && { name: g.name, req: ['deleteGoal', g.id], undo: ['deleteGoal', g.id, true] } });
 }
