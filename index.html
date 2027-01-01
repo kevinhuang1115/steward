@@ -447,9 +447,9 @@ function viewMoney(v){
   [false, true].forEach(function(k){ var b = btn(k ? '收入' : '支出', draft.income === k ? 'primary' : '', function(){ draft.income = k; render(); }); b.setAttribute('aria-pressed', draft.income === k); add(t, b); });
   var ranked = rank(D).filter(function(x){ return (x[0] === '收入') === draft.income; });
   var picks = el('div', 'picks');
-  (draft.all ? ranked : ranked.slice(0, 9)).forEach(function(x){ var b = btn(x[2], '', function(){ openPad(x); }); b.title = x[1]; add(picks, b); });
-  var p = el('div', ranked.length > 9 ? 'pair' : 'only');
-  if (ranked.length > 9) add(p, btn(draft.all ? '收起' : '更多項目', '', function(){ draft.all = !draft.all; render(); }));
+  (draft.all ? ranked : ranked.slice(0, 3)).forEach(function(x){ var b = btn(x[2], '', function(){ if (draft.all){ draft.all = false; render(); } openPad(x); }); b.title = x[1]; add(picks, b); });
+  var p = el('div', ranked.length > 3 ? 'pair' : 'only');
+  if (ranked.length > 3) add(p, btn(draft.all ? '收起' : '其他項目', '', function(){ draft.all = !draft.all; render(); }));
   add(c, t, picks, add(p, btn('＋ 增修項目', '', openCats))); add(v, c);
   if (D.partial) return add(v, el('p', 'small', '正在載入紀錄'));
   monthPicker(v);
@@ -685,7 +685,7 @@ function openUpdate(x){
   }, done: function(r){ note('已更新「' + x.name + '」。' + (r.failed && r.failed.length ? '這些股價或匯率沒有更新成功，保留原值：' + r.failed.join('、') : '')); } });
 }
 function openRecord(r){
-  var b = el('div'), kindCats = D.cats.filter(function(c){ return (c[0] === '收入') === r.income; }).map(function(c){ return [c[1] + '\n' + c[2], c[1] + '／' + c[2]]; }), cur = r.group + '\n' + r.cat;
+  var b = el('div'), kindCats = rank(D).filter(function(c){ return (c[0] === '收入') === r.income; }).map(function(c){ return [c[1] + '\n' + c[2], c[1] + '／' + c[2]]; }), cur = r.group + '\n' + r.cat;
   if (!kindCats.some(function(c){ return c[0] === cur; })) kindCats.unshift([cur, r.group + '／' + r.cat]);
   var amount = field('金額', input(r.amount, 'numeric', { className: 'big' }), 'rAmount'), cat = field('項目', select(kindCats, cur), 'rCat'), date = field('日期', input(r.date, '', { type: 'date', max: D.today }), 'rDate'), who = field('付款或收款人', select(['夫', '妻', '共同'], r.owner), 'rWho'), memo = field('備註', input(r.note, '', { maxLength: 100 }), 'rNote');
   add(b, amount, cat, add(el('div', 'pair'), date, who), memo);
