@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <meta name="referrer" content="no-referrer">
-<title>天父的好管家</title>
+<title>好管家</title>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <style>
 :root{--bg:#f4f5f3;--card:#fff;--ink:#1c2421;--sub:#5d6965;--line:#d9dedb;--main:#1f6f5c;--on:#fff;--bad:#b3402f;--s1:#257de0;--s2:#f47230;--track:#dbe9fa}
@@ -87,7 +87,7 @@ li{margin:4px 0}
 <main>
   <section id="loginView">
     <div class="card" style="margin-top:15vh">
-      <h1 id="loginTitle">天父的好管家</h1>
+      <h1 id="loginTitle">好管家</h1>
       <p id="loginMsg">正在用 LINE 登入</p>
       <p id="lineId" hidden></p>
       <button type="button" id="loginBtn" class="primary" hidden>重新登入</button>
@@ -235,7 +235,7 @@ function showLogin(msg, lineId){
   $('view').textContent = ''; $('note').textContent = '';
   $('appView').hidden = $('nav').hidden = true; $('loginView').hidden = false;
   $('loginMsg').textContent = msg; $('loginBtn').hidden = false; $('loginBtn').disabled = false;
-  $('loginTitle').textContent = lineId ? '等待核准' : '天父的好管家';
+  $('loginTitle').textContent = lineId ? '等待核准' : '好管家';
   $('lineId').hidden = !lineId;
   if (lineId) $('lineId').textContent = '請在試算表的「使用者」分頁，把代碼結尾 ' + lineId + ' 的那一列改成「核准」，再按重新登入。';
 }
@@ -338,7 +338,7 @@ function bars(list, total){
 var PAGES = { dash: '總覽', money: '記帳', assets: '資產', goals: '目標' };
 function render(){
   if (!D) return;
-  $('title').textContent = page === 'dash' ? '夫妻資產' : PAGES[page];
+  $('title').textContent = page === 'dash' ? '好管家' : PAGES[page];
   var n = $('nav').firstChild; n.textContent = '';
   Object.keys(PAGES).forEach(function(p){
     var b = btn(PAGES[p], '', function(){ page = p; note(''); render(); scrollTo(0, 0); });
