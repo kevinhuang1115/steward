@@ -44,6 +44,10 @@ button:disabled{opacity:.55}
 .only button{width:100%}
 .pad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .pad button{min-height:54px;padding:0;font-size:24px;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+.dots{font-size:30px;letter-spacing:10px;padding-left:10px;line-height:1.3}
+.val{display:flex;justify-content:space-between;align-items:center;width:100%;min-height:60px;margin:8px 0;gap:12px}
+.val b{font-size:26px}
+.val[aria-pressed=true]{border:2px solid var(--main)}
 .pad-sum{font-size:38px;font-weight:700;text-align:right;line-height:1.2;margin:4px 0 12px;outline:0}
 #note{color:var(--sub);font-size:14px;min-height:0}
 #note:not(:empty){margin-bottom:12px}
@@ -221,16 +225,20 @@ function call(name, args, ok, fail){
 /** 鎖上後，手機裡也不留資產資料。 */
 function hideAssets(){
   if ($('dlg').open) $('dlg').close();
-  D.locked = true; D.items = []; D.months = []; render();
+  changing = false; D.locked = true; D.items = []; D.months = []; render();
 }
 function lockNow(){ hideAssets(); note('資產已鎖上。'); post({ fn: 'lockAssets', token: token }).catch(function(){}); }
 var seen = Date.now();
+/** 記住這次登入，從 LINE 選單再打開時不用重新登入。只存隨機代碼，不存資產或密碼。 */
+function remember(){ try { if (token) localStorage.setItem('steward', JSON.stringify({ t: token, s: seen, u: lineUser() })); else localStorage.removeItem('steward'); } catch (e){ /* 不能儲存時就每次登入 */ } }
+function remembered(){ try { var x = JSON.parse(localStorage.getItem('steward')); return x && x.t && (!lineUser() || x.u === lineUser()) ? x : null; } catch (e){ return null; } }
+function lineUser(){ var t = liff.isLoggedIn() && liff.getDecodedIDToken(); return t && t.sub || ''; }
 function idle(){ if (D && D.locked === false && Date.now() - seen > 300000) lockNow(); }
-['pointerdown', 'keydown'].forEach(function(t){ document.addEventListener(t, function(){ idle(); seen = Date.now(); }, true); });
+['pointerdown', 'keydown'].forEach(function(t){ document.addEventListener(t, function(){ idle(); seen = Date.now(); if (token) remember(); }, true); });
 document.addEventListener('visibilitychange', idle);
 setInterval(idle, 15000);
 function showLogin(msg, lineId){
-  token = ''; D = null;
+  token = ''; D = null; remember();
   if ($('dlg').open) $('dlg').close();
   $('view').textContent = ''; $('note').textContent = '';
   $('appView').hidden = $('nav').hidden = true; $('loginView').hidden = false;
@@ -239,27 +247,32 @@ function showLogin(msg, lineId){
   $('lineId').hidden = !lineId;
   if (lineId) $('lineId').textContent = '請在試算表的「使用者」分頁，把代碼結尾 ' + lineId + ' 的那一列改成「核准」，再按重新登入。';
 }
-/** 憑證過期時，在 LINE 裡要重新打開；在一般瀏覽器可以直接重新登入。 */
+function begin(){
+  var x = remembered(); if (!x) return signIn();
+  $('loginMsg').textContent = '正在打開';
+  post({ fn: 'getData', token: x.t, args: [Date.now() - x.s > 300000] }).then(function(r){ token = x.t; D = r; seen = Date.now(); start(); }, function(e){ if (e.message.indexOf('LOGIN_REQUIRED') >= 0) signIn(); else showLogin(e.message); });
+}
+/** 憑證過期時，在 LINE 裡改用 accessToken；在一般瀏覽器重新登入。 */
 function signIn(){
   $('loginBtn').hidden = true; $('loginMsg').textContent = '正在用 LINE 登入';
   var t = liff.isLoggedIn() && liff.getDecodedIDToken();
-  if (!t || t.exp * 1000 < Date.now() + 60000){
+  var old = !t || t.exp * 1000 < Date.now() + 60000;
+  if (old && !(liff.isInClient() && liff.getAccessToken())){
     if (liff.isInClient()) return showLogin('LINE 登入已過期。請關閉這個畫面，再從選單打開。');
     if (liff.isLoggedIn()) liff.logout();
     return liff.login({ redirectUri: location.href.split('#')[0] });
   }
-  post({ fn: 'login', idToken: liff.getIDToken() }).then(function(r){
+  post(old ? { fn: 'login', accessToken: liff.getAccessToken() } : { fn: 'login', idToken: liff.getIDToken() }).then(function(r){
     if (!r.token) return showLogin('這個 LINE 帳號還沒有核准。', r.lineId);
-    token = r.token; D = r.data; start();
+    token = r.token; D = r.data; seen = Date.now(); start();
   }).catch(function(e){ showLogin(e.message); });
 }
 function start(){
-  $('loginView').hidden = true; $('appView').hidden = $('nav').hidden = false;
+  remember(); $('loginView').hidden = true; $('appView').hidden = $('nav').hidden = false;
   month = D.today.slice(0, 7); page = PAGES[go] ? go : go === 'monthly' ? 'assets' : go === 'cats' ? 'money' : 'dash';
-  note(''); render(); if (go === 'monthly' && D.items.length) openMonthly(); if (go === 'cats') openCats();
+  note(''); render(); if (go === 'cats') openCats();
   var x = go === 'money' && pick && D.cats.filter(function(c){ return c[2] === pick; })[0]; if (x) openPad(x);
-  pick = '';
-  if (go !== 'monthly' || !D.locked) go = '';
+  pick = go = '';
 }
 function note(text, undo){
   $('note').textContent = text;
@@ -335,17 +348,17 @@ function bars(list, total){
 
 // ---------- 分頁 ----------
 
-var PAGES = { dash: '總覽', money: '記帳', assets: '資產', goals: '目標' };
+var PAGES = { dash: '總覽', money: '記帳', assets: '資產', goals: '計畫' };
 function render(){
   if (!D) return;
   $('title').textContent = page === 'dash' ? '好管家' : PAGES[page];
   var n = $('nav').firstChild; n.textContent = '';
   Object.keys(PAGES).forEach(function(p){
-    var b = btn(PAGES[p], '', function(){ page = p; note(''); render(); scrollTo(0, 0); });
+    var b = btn(PAGES[p], '', function(){ page = p; changing = false; note(''); render(); scrollTo(0, 0); });
     if (p === page) b.setAttribute('aria-current', 'page');
     add(n, b);
   });
-  var v = $('view'); v.textContent = '';
+  var v = $('view'); v.textContent = ''; lock = null;
   ({ dash: viewDash, money: viewMoney, assets: viewAssets, goals: viewGoals })[page](v);
 }
 function monthPicker(v){
@@ -356,11 +369,14 @@ function monthPicker(v){
   add(v, s);
 }
 function monthlyCard(v){
-  var w = waiting();
+  var w = waiting(), c = card('本月資產更新');
   if (!w.length) return;
-  var c = card('本月資產更新');
-  add(c, el('p', 'small', '還有 ' + w.length + ' 筆沒有確認最新數字。股價和匯率會自動更新，銀行餘額、股數和基金淨值要由您確認。'), btn('開始更新', 'primary', openMonthly));
-  add(v, c);
+  if (page !== 'assets') return add(v, add(c, el('p', 'small', '還有 ' + w.length + ' 筆沒有確認最新數字。'), btn('去更新', 'primary', function(){ page = 'assets'; note(''); render(); scrollTo(0, 0); })));
+  var same = btn('其餘都沒有變', '', function(){
+    same.disabled = true; same.textContent = '處理中';
+    call('saveMonthly', [w.map(function(x){ return { id: x.id, amount: x.amount, qty: x.qty, price: x.price, expected: x }; })], function(r){ render(); note(r.conflict ? '對方剛剛改過資料，已換成最新內容，請再按一次。' : '本月資產已全部確認。'); }, function(m){ render(); note(m); });
+  });
+  add(v, add(c, el('p', 'small', '還有 ' + w.length + ' 筆待更新。點下面的項目，輸入最新數字。股價和匯率會自動更新。'), same));
 }
 function viewDash(v){
   var t = totals(D.items), now = D.today.slice(0, 7), c = card();
@@ -427,23 +443,29 @@ function viewMoney(v){
   });
   if (!o.records.length) add(v, el('p', 'small', '這個月還沒有紀錄。'));
 }
-/** 點項目後的數字鍵盤。用畫面上的按鍵，不必等手機鍵盤跳出來。 */
+/** 畫面上的數字鍵盤，不必等手機鍵盤跳出來。left 是左下角的鍵。 */
+function keypad(left, press){
+  var pad = el('div', 'pad');
+  ['1', '2', '3', '4', '5', '6', '7', '8', '9', left, '0', '⌫'].forEach(function(k){ var e = btn(k, '', function(){ press(k); }); if (k === '⌫') e.setAttribute('aria-label', '刪除一位'); add(pad, e); });
+  return pad;
+}
+/** 點記帳項目後輸入金額。 */
 function openPad(x){
-  var n = '', b = el('div'), show = el('div', 'pad-sum num', '$0'), pad = el('div', 'pad');
+  var n = '', b = el('div'), show = el('div', 'pad-sum num', '$0');
   var date = input(D.today, '', { type: 'date', max: D.today }), who = select(['夫', '妻', '共同'], D.user.role), memo = input('', '', { maxLength: 100, placeholder: '備註（可不填）' });
   date.setAttribute('aria-label', '日期'); who.setAttribute('aria-label', '付款或收款人'); memo.setAttribute('aria-label', '備註'); show.setAttribute('aria-live', 'polite');
-  function press(k){ n = k === '⌫' ? n.slice(0, -1) : (n + k).replace(/^0+/, '').slice(0, 9); show.textContent = money(Number(n || 0)); $('dErr').hidden = true; }
-  ['1', '2', '3', '4', '5', '6', '7', '8', '9', '00', '0', '⌫'].forEach(function(k){ var e = btn(k, '', function(){ press(k); }); if (k === '⌫') e.setAttribute('aria-label', '刪除一位'); add(pad, e); });
+  function press(k){ if (k === '.') return; n = k === '⌫' ? n.slice(0, -1) : (n + k).replace(/^0+/, '').slice(0, 9); show.textContent = money(Number(n || 0)); $('dErr').hidden = true; }
   memo.style.margin = '8px 0';
-  add(b, show, add(el('div', 'pair'), date, who), memo, pad); show.tabIndex = -1;
+  add(b, show, add(el('div', 'pair'), date, who), memo, keypad('00', press)); show.tabIndex = -1;
   open({ title: x[2], body: b, saveText: '記下', press: press, focus: show, save: function(){
     if (!(Number(n) >= 1)) throw '請輸入金額。';
     return ['saveRecord', '', { date: need(date.value, '請選擇日期。'), income: x[0] === '收入', group: x[1], cat: x[2], amount: Number(n), owner: who.value, note: memo.value }];
   }, done: function(){ note('已記下 ' + x[2] + ' ' + money(Number(n)) + '。'); } });
 }
 document.addEventListener('keydown', function(e){
-  if (!$('dlg').open || !dlg.press || $('save').disabled || /INPUT|SELECT/.test(e.target.tagName)) return;
-  if (/^\d$/.test(e.key)) dlg.press(e.key); else if (e.key === 'Backspace') dlg.press('⌫'); else if (e.key === 'Enter' && e.target.tagName !== 'BUTTON') $('form').requestSubmit(); else return;
+  var on = $('dlg').open ? !$('save').disabled && dlg.press : lock && lock.press, enter = $('dlg').open ? function(){ $('form').requestSubmit(); } : lock && lock.enter;
+  if (!on || e.metaKey || e.ctrlKey || /INPUT|SELECT/.test(e.target.tagName)) return;
+  if (/^[\d.]$/.test(e.key)) on(e.key); else if (e.key === 'Backspace') on('⌫'); else if (e.key === 'Enter' && (e.target.tagName !== 'BUTTON' || e.target.closest('.pad, .val'))) enter(); else return;
   e.preventDefault();
 });
 function row(name, sub, value, bad, fn){
@@ -453,30 +475,32 @@ function row(name, sub, value, bad, fn){
 }
 
 // 資產
-function pinField(label, id){ return field(label, input('', 'numeric', { type: 'password', maxLength: 4, className: 'big' }), id); }
-function needPin(f, m){ if (!/^\d{4}$/.test(f.input.value)) throw m; return f.input.value; }
-function newPin(a, b){ var p = needPin(a, '新密碼請輸入 4 位數字。'); if (b.input.value !== p) throw '兩次輸入的新密碼不同。'; return p; }
+var lock = null, changing = false;
+/** 輸入、設定或更換密碼，都用同一個數字鍵盤，一次輸入一組。 */
 function viewLock(v){
-  var c = card(D.pinSet ? '輸入資產密碼' : '設定資產密碼'), f = el('form'), a = pinField(D.pinSet ? '4 位數密碼' : '新密碼（4 位數字）', 'pin'), b = pinField('再輸入一次', 'pin2'), err = el('p', 'err'), ok = el('button', 'primary wide', D.pinSet ? '打開' : '設定密碼'), sending = false;
-  err.hidden = true; err.setAttribute('role', 'alert'); ok.style.margin = '12px 0'; f.noValidate = true;
-  if (!D.pinSet) add(f, el('p', 'small', '之後看資產都要先輸入這組密碼。兩人共用一組，只要設定一次，之後兩人都可以更換。'));
-  add(f, a); if (!D.pinSet) add(f, b);
-  add(f, err, ok, el('p', 'small', '離開 APP 或 5 分鐘沒有操作就會自動鎖上。忘記密碼時，到試算表的「使用者」分頁清空「資產密碼」那一欄，再重新設定。'));
-  f.onsubmit = function(ev){
-    ev.preventDefault(); if (sending) return;
-    var req; try { req = D.pinSet ? ['unlock', needPin(a, '請輸入 4 位數字。')] : ['setPin', '', newPin(a, b)]; } catch (e){ if (typeof e !== 'string') throw e; err.textContent = e; err.hidden = false; return; }
-    sending = ok.disabled = true; err.hidden = true;
-    call(req[0], req.slice(1), function(){ note(''); render(); if (go === 'monthly'){ go = ''; if (D.items.length) openMonthly(); } }, function(m){ sending = ok.disabled = false; err.textContent = m; err.hidden = false; a.input.value = b.input.value = ''; a.input.focus(); });
-  };
-  if (D.pinSet) a.input.oninput = function(){ if (/^\d{4}$/.test(a.input.value)) f.requestSubmit(); };
-  add(v, add(c, f)); a.input.focus();
-}
-function openPin(){
-  var b = el('div'), old = pinField('目前的密碼', 'pOld'), a = pinField('新密碼（4 位數字）', 'pNew'), c = pinField('再輸入一次新密碼', 'pNew2');
-  open({ title: '更換資產密碼', body: add(b, old, a, c), focus: old.input, save: function(){ return ['setPin', needPin(old, '請輸入目前的密碼。'), newPin(a, c)]; } });
+  var steps = changing ? ['輸入目前的密碼', '輸入新密碼', '再輸入一次新密碼'] : D.pinSet ? ['輸入資產密碼'] : ['設定 4 位數密碼', '再輸入一次密碼'];
+  var done = [], n = '', sending = false, c = card(), title = el('h3', '', steps[0]), dots = el('div', 'dots'), err = el('p', 'err'), ok = btn('確定', 'primary wide', enter);
+  title.style.textAlign = dots.style.textAlign = err.style.textAlign = 'center'; title.style.fontSize = '18px'; err.setAttribute('role', 'alert'); dots.setAttribute('role', 'status'); ok.style.margin = '12px 0'; err.style.minHeight = '21px'; err.style.margin = '0 0 8px';
+  function show(m){ title.textContent = steps[done.length]; dots.textContent = '●●●●'.slice(0, n.length) + '○○○○'.slice(n.length); dots.setAttribute('aria-label', '已輸入 ' + n.length + ' 位'); err.textContent = m || ''; }
+  function press(k){ if (sending || k === '.') return; n = k === '清除' ? '' : k === '⌫' ? n.slice(0, -1) : (n + k).slice(0, 4); show(); }
+  function enter(){
+    if (sending) return;
+    if (n.length < 4) return show('請輸入 4 位數字。');
+    done.push(n); n = '';
+    if (done.length < steps.length) return show();
+    var next = done[done.length - 1];
+    if (steps.length > 1 && done[done.length - 2] !== next){ done.length -= 2; return show('兩次輸入的密碼不同，請重新輸入新密碼。'); }
+    var was = changing; sending = ok.disabled = true; ok.textContent = '處理中'; n = '0000'; show();
+    call(was || !D.pinSet ? 'setPin' : 'unlock', was ? [done[0], next] : D.pinSet ? [next] : ['', next], function(){ changing = false; render(); note(was ? '密碼已更換，對方也要改用新密碼。' : ''); }, function(m){ sending = ok.disabled = false; ok.textContent = '確定'; done = []; n = ''; show(m); });
+  }
+  lock = { press: press, enter: enter }; show();
+  add(c, title, dots, err, keypad('清除', press), ok);
+  if (changing) add(c, btn('取消', 'wide', function(){ changing = false; render(); }));
+  add(c, el('p', 'small', (D.pinSet ? '' : '兩人共用一組，只要設定一次。') + '5 分鐘沒有操作就會自動鎖上。忘記密碼時，到試算表的「使用者」分頁清空「資產密碼」那一欄，再重新設定。'));
+  add(v, c);
 }
 function viewAssets(v){
-  if (D.locked) return viewLock(v);
+  if (D.locked || changing) return viewLock(v);
   var t = el('div', 'tabs');
   ['全部', '夫', '妻', '共同'].forEach(function(o){ var b = btn(o, o === owner ? 'primary' : '', function(){ owner = o; render(); }); b.setAttribute('aria-pressed', o === owner); add(t, b); });
   var items = D.items.filter(function(x){ return owner === '全部' || x.owner === owner; }), sumUp = totals(items), c = card();
@@ -488,7 +512,7 @@ function viewAssets(v){
     call('refreshPrices', [], function(r, sec){ render(); note(r.failed.length ? '沒有更新成功，保留原值：' + r.failed.join('、') : '股價和匯率已更新，花了 ' + sec + ' 秒。'); }, function(m){ up.disabled = false; up.textContent = '更新股價匯率'; note(m); });
   });
   add(v, add(p, btn('＋ 新增項目', '', function(){ openItem(null); }), up));
-  var groups = {}, order = [];
+  var groups = {}, order = [], wait = waiting();
   items.forEach(function(x){ var g = (x.debt ? '負債：' : '') + x.category; if (!groups[g]){ groups[g] = []; order.push(g); } groups[g].push(x); });
   order.sort(function(a, b){ return groups[a][0].debt - groups[b][0].debt; });
   order.forEach(function(g){
@@ -496,11 +520,11 @@ function viewAssets(v){
     add(h, el('span', '', g), el('span', 'num', money(sum(groups[g], function(x){ return x.amount; }))));
     groups[g].forEach(function(x){
       var q = x.mode === 'manual' ? '' : x.mode === 'fx' ? x.currency + ' ' + x.qty.toLocaleString() : x.qty.toLocaleString() + (x.mode === 'stock' ? ' 股' : ' 單位') + ' × ' + (x.currency === 'TWD' ? '' : x.currency + ' ') + x.price;
-      add(list, row(x.name, [x.owner, q, x.updated ? x.updated.slice(5) + ' ' + x.by + '更新' : ''].filter(Boolean).join('・'), money(x.amount), x.debt, function(){ openItem(x); }));
+      add(list, row(x.name, [wait.indexOf(x) >= 0 ? '待更新' : '', x.owner, q, x.updated ? x.updated.slice(5) + ' ' + x.by + '更新' : ''].filter(Boolean).join('・'), money(x.amount), x.debt, function(){ openUpdate(x); }));
     });
     add(v, h, list);
   });
-  if (D.pinSet){ var k = el('div', 'pair'); k.style.marginTop = '24px'; add(v, add(k, btn('更換密碼', '', openPin), btn('立即鎖上', '', lockNow))); }
+  if (D.pinSet){ var k = el('div', 'pair'); k.style.marginTop = '24px'; add(v, add(k, btn('更換密碼', '', function(){ changing = true; note(''); render(); scrollTo(0, 0); }), btn('立即鎖上', '', lockNow))); }
 }
 
 // 目標
@@ -576,7 +600,7 @@ $('form').onsubmit = function(ev){
   ev.preventDefault(); armed(false); if (!dlg.save) return;
   var req; try { req = dlg.save(); } catch (e){ if (typeof e !== 'string') throw e; return dialogError(e); }
   var mine = dlg;
-  send(req, function(r, sec){ if (mine.done) return mine.done(); note(r.failed && r.failed.length ? '已儲存。這些股價或匯率沒有更新成功，保留原值：' + r.failed.join('、') : '已儲存，花了 ' + sec + ' 秒。'); });
+  send(req, function(r, sec){ if (mine.done) return mine.done(r); note(r.failed && r.failed.length ? '已儲存。這些股價或匯率沒有更新成功，保留原值：' + r.failed.join('、') : '已儲存，花了 ' + sec + ' 秒。'); });
 };
 $('del').onclick = function(){ if (!confirmDelete) return armed(true); var d = dlg.del; send(d.req, function(){ note('已刪除「' + d.name + '」。', d.undo); }); };
 function need(v, m){ if (!v || v !== v) throw m; return v; }
@@ -617,22 +641,27 @@ function openItem(x){
     },
     del: x && { name: x.name, req: ['deleteItem', x.id, x], undo: ['restoreItem', x.id] } });
 }
-function openMonthly(){
-  var b = el('div'), rows = [], unit = { manual: '台幣金額', fx: '外幣金額', stock: '股數', fund: '單位數' };
-  add(b, el('p', 'small', '請把有變動的數字改成最新值，沒有變的不用動，最後按「儲存」。股價和匯率會自動更新。'));
-  D.items.slice().sort(function(p, q){ return (p.mode === 'stock') - (q.mode === 'stock'); }).forEach(function(x, i){
-    var d = el('div', 'mrow'), v = input(x.mode === 'manual' ? x.amount : x.qty, 'decimal'), f = field(x.name + '（' + unit[x.mode] + (x.mode === 'fx' ? ' ' + x.currency : '') + '）', v, 'm' + i), p = null;
-    add(d, f); if (x.mode === 'fund'){ p = input(x.price, 'decimal'); var g = field('單位淨值', p, 'p' + i); g.style.marginTop = '8px'; add(d, g); }
-    rows.push([x, v, p]); add(b, d);
+/** 點資產項目後，只輸入會變動的數字。其他欄位在「編輯其他資料」。 */
+function openUpdate(x){
+  var b = el('div'), at = 0, list = x.mode === 'manual' ? [['amount', x.debt ? '目前欠款（台幣）' : '目前金額（台幣）']] : x.mode === 'fund' ? [['qty', '單位數'], ['price', '單位淨值' + (x.currency === 'TWD' ? '' : '（' + x.currency + '）')]] : [['qty', x.mode === 'stock' ? '股數' : '目前餘額（' + x.currency + '）']];
+  list.forEach(function(f, i){
+    f.v = String(x[f[0]]); f.fresh = true; f.box = btn('', 'val', function(){ at = i; f.fresh = true; draw(); });
+    f.out = el('b', 'num'); add(b, add(f.box, el('span', 'small', f[1]), f.out));
   });
-  open({ title: '每月資產更新', body: b, save: function(){
-    return ['saveMonthly', rows.map(function(r){
-      var n = needNum(r[1].value, '「' + r[0].name + '」的數字不正確。'), o = { id: r[0].id, expected: r[0] };
-      if (r[0].mode === 'manual') o.amount = n; else o.qty = n;
-      if (r[2]) o.price = needNum(r[2].value, '「' + r[0].name + '」的淨值不正確。');
-      return o;
-    })];
-  } });
+  function draw(){ list.forEach(function(f, i){ var p = f.v.split('.'); f.out.textContent = Number(p[0] || 0).toLocaleString() + (p.length > 1 ? '.' + p[1] : ''); f.box.setAttribute('aria-pressed', i === at); }); }
+  function press(k){
+    var f = list[at], s = f.fresh && k !== '⌫' ? '' : f.v; f.fresh = false; $('dErr').hidden = true;
+    if (k === '⌫') s = s.slice(0, -1); else if (k !== '.' || (s.indexOf('.') < 0 && f[0] !== 'amount')) s += k;
+    if (!/^\d{0,12}(\.\d{0,6})?$/.test(s)) return;
+    f.v = s.replace(/^0+(?=\d)/, ''); draw();
+  }
+  draw(); add(b, el('p', 'small', '直接按數字就會換成新的。沒有變就按「更新」，表示本月已確認。'), keypad(x.mode === 'manual' ? '00' : '.', press));
+  var more = btn('編輯其他資料或刪除', 'wide', function(){ $('dlg').close(); openItem(x); }); more.style.margin = '8px 0 0'; add(b, more);
+  open({ title: x.name, body: b, saveText: '更新', press: press, focus: list[0].box, save: function(){
+    var o = { id: x.id, expected: x };
+    list.forEach(function(f){ if (f.v === '' || f.v === '.') throw '請輸入' + f[1] + '。'; o[f[0]] = Number(f.v); });
+    return ['saveMonthly', [o]];
+  }, done: function(r){ note('已更新「' + x.name + '」。' + (r.failed && r.failed.length ? '這些股價或匯率沒有更新成功，保留原值：' + r.failed.join('、') : '')); } });
 }
 function openRecord(r){
   var b = el('div'), kindCats = D.cats.filter(function(c){ return (c[0] === '收入') === r.income; }).map(function(c){ return [c[1] + '\n' + c[2], c[1] + '／' + c[2]]; }), cur = r.group + '\n' + r.cat;
@@ -689,7 +718,7 @@ if (!window.liff) showLogin('無法載入 LINE 登入功能，請檢查網路後
 else liff.init({ liffId: LIFF_ID }).then(function(){
   // 網址上的參數要等 liff.init 完成後才讀得到
   var q = new URLSearchParams(location.search); go = q.get('go') || ''; pick = q.get('pick') || '';
-  signIn();
+  begin();
 }).catch(function(e){ showLogin('LINE 登入沒有成功，請重新打開。（' + (e.code || e.message) + '）'); });
 </script>
 </body>
