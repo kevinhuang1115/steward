@@ -92,7 +92,7 @@ li{margin:4px 0}
   <section id="loginView">
     <div class="card" style="margin-top:15vh">
       <h1 id="loginTitle">好管家</h1>
-      <p id="loginMsg">正在用 LINE 登入</p>
+      <p id="loginMsg">打開中，請稍候</p>
       <p id="lineId" hidden></p>
       <button type="button" id="loginBtn" class="primary" hidden>重新登入</button>
     </div>
@@ -213,7 +213,7 @@ function post(body){
 }
 function call(name, args, ok, fail){
   var t0 = Date.now();
-  post({ fn: name, token: token, args: args }).then(function(r){
+  ready.then(function(){ return post({ fn: name, token: token, args: args }); }).then(function(r){
     if (r && r.items) D = r;
     ok(r, ((Date.now() - t0) / 1000).toFixed(1));
   }, function(e){
@@ -238,7 +238,7 @@ function idle(){ if (D && D.locked === false && Date.now() - seen > 300000) lock
 document.addEventListener('visibilitychange', idle);
 setInterval(idle, 15000);
 function showLogin(msg, lineId){
-  token = ''; D = null; remember();
+  token = ''; D = null; remember(); if (ready.stop) ready.stop(); ready = Promise.resolve();
   if ($('dlg').open) $('dlg').close();
   $('view').textContent = ''; $('note').textContent = '';
   $('appView').hidden = $('nav').hidden = true; $('loginView').hidden = false;
@@ -247,14 +247,29 @@ function showLogin(msg, lineId){
   $('lineId').hidden = !lineId;
   if (lineId) $('lineId').textContent = '請在試算表的「使用者」分頁，把代碼結尾 ' + lineId + ' 的那一列改成「核准」，再按重新登入。';
 }
-function begin(){
-  var x = remembered(); if (!x) return signIn();
-  $('loginMsg').textContent = '正在打開';
-  post({ fn: 'getData', token: x.t, args: [Date.now() - x.s > 300000] }).then(function(r){ token = x.t; D = r; seen = Date.now(); start(); }, function(e){ if (e.message.indexOf('LOGIN_REQUIRED') >= 0) signIn(); else showLogin(e.message); });
+/** 記帳項目先顯示，其他資料在背後載入。載入完成前按「記下」，會等登入確認後才送出。 */
+var ready = Promise.resolve(), early = null;
+function enter(t, d){
+  var shown = D && D.partial;
+  token = t; D = d; seen = Date.now();
+  try { localStorage.setItem('steward-cats', JSON.stringify({ role: D.user.role, cats: rank(D) })); } catch (e){ /* 不能儲存時就等載入 */ }
+  if (shown){ remember(); note(''); render(); } else start();
+  if (ready.go) ready.go();
 }
+function begin(){
+  var x = remembered(), c = null; if (!x) return signIn();
+  try { c = JSON.parse(localStorage.getItem('steward-cats')); } catch (e){ /* 沒有就等載入 */ }
+  if (c && go === 'money' && liff.isInClient()){
+    var go1, stop; ready = new Promise(function(a, b){ go1 = a; stop = b; }); ready.go = go1; ready.stop = function(){ stop(Error('請重新登入後再記一次。')); }; ready.catch(function(){});
+    token = x.t; D = { partial: true, today: new Date(Date.now() + 288e5).toISOString().slice(0, 10), user: { role: c.role }, cats: c.cats, records: [], items: [], months: [], goals: [], locked: true, pinSet: true };
+    start();
+  }
+  (early || getEarly(x)).then(function(r){ enter(x.t, r); }, function(e){ if (e.message.indexOf('LOGIN_REQUIRED') >= 0) signIn(); else showLogin(e.message); });
+}
+function getEarly(x){ return post({ fn: 'getData', token: x.t, args: [Date.now() - x.s > 300000] }); }
 /** 憑證過期時，在 LINE 裡改用 accessToken；在一般瀏覽器重新登入。 */
 function signIn(){
-  $('loginBtn').hidden = true; $('loginMsg').textContent = '正在用 LINE 登入';
+  $('loginBtn').hidden = true; $('loginMsg').textContent = '打開中，請稍候';
   var t = liff.isLoggedIn() && liff.getDecodedIDToken();
   var old = !t || t.exp * 1000 < Date.now() + 60000;
   if (old && !(liff.isInClient() && liff.getAccessToken())){
@@ -264,7 +279,7 @@ function signIn(){
   }
   post(old ? { fn: 'login', accessToken: liff.getAccessToken() } : { fn: 'login', idToken: liff.getIDToken() }).then(function(r){
     if (!r.token) return showLogin('這個 LINE 帳號還沒有核准。', r.lineId);
-    token = r.token; D = r.data; seen = Date.now(); start();
+    enter(r.token, r.data);
   }).catch(function(e){ showLogin(e.message); });
 }
 function start(){
@@ -359,6 +374,7 @@ function render(){
     add(n, b);
   });
   var v = $('view'); v.textContent = ''; lock = null;
+  if (D.partial && page !== 'money') return add(v, el('p', 'small', '載入中，請稍候'));
   ({ dash: viewDash, money: viewMoney, assets: viewAssets, goals: viewGoals })[page](v);
 }
 function monthPicker(v){
@@ -421,16 +437,21 @@ function goalMeter(g){
 }
 
 // 記帳
+/** 常用的項目排前面。 */
+function rank(d){
+  var count = {}; d.records.forEach(function(r){ var k = r.group + '/' + r.cat; count[k] = (count[k] || 0) + 1; });
+  return d.cats.map(function(x, i){ return [x, (count[x[1] + '/' + x[2]] || 0) * 1000 - i]; }).sort(function(a, b){ return b[1] - a[1]; }).map(function(x){ return x[0]; });
+}
 function viewMoney(v){
   var c = card(), t = el('div', 'tabs');
   [false, true].forEach(function(k){ var b = btn(k ? '收入' : '支出', draft.income === k ? 'primary' : '', function(){ draft.income = k; render(); }); b.setAttribute('aria-pressed', draft.income === k); add(t, b); });
-  var count = {}; D.records.forEach(function(r){ var k = r.group + '/' + r.cat; count[k] = (count[k] || 0) + 1; });
-  var ranked = D.cats.filter(function(x){ return (x[0] === '收入') === draft.income; }).map(function(x, i){ return [x, (count[x[1] + '/' + x[2]] || 0) * 1000 - i]; }).sort(function(a, b){ return b[1] - a[1]; }).map(function(x){ return x[0]; });
+  var ranked = rank(D).filter(function(x){ return (x[0] === '收入') === draft.income; });
   var picks = el('div', 'picks');
   (draft.all ? ranked : ranked.slice(0, 9)).forEach(function(x){ var b = btn(x[2], '', function(){ openPad(x); }); b.title = x[1]; add(picks, b); });
   var p = el('div', ranked.length > 9 ? 'pair' : 'only');
   if (ranked.length > 9) add(p, btn(draft.all ? '收起' : '更多項目', '', function(){ draft.all = !draft.all; render(); }));
   add(c, t, picks, add(p, btn('＋ 增修項目', '', openCats))); add(v, c);
+  if (D.partial) return add(v, el('p', 'small', '正在載入紀錄'));
   monthPicker(v);
   var o = ofMonth(month), h = el('h2'); add(h, el('span', '', '收入 ' + money(o.income)), el('span', '', '支出 ' + money(o.expense))); h.style.marginTop = '0'; add(v, h);
   var days = {}; o.records.slice().reverse().forEach(function(r){ (days[r.date] = days[r.date] || []).push(r); });
@@ -710,16 +731,21 @@ function openGoal(g){
 }
 
 $('logout').onclick = function(){
-  var t = token; showLogin('您已登出。');
+  var t = token; showLogin('您已登出。'); try { localStorage.removeItem('steward-cats'); } catch (e){ /* 沒有可清除的 */ }
   post({ fn: 'logout', token: t }).catch(function(){});
 };
 $('loginBtn').onclick = signIn;
 if (!window.liff) showLogin('無法載入 LINE 登入功能，請檢查網路後重新打開。');
-else liff.init({ liffId: LIFF_ID }).then(function(){
+else {
+  // 有記住的登入時，LINE 準備的同時就先載入資料
+  var kept = null; try { kept = JSON.parse(localStorage.getItem('steward')); } catch (e){ /* 沒有就走登入 */ }
+  if (kept && kept.t){ early = getEarly(kept); early.catch(function(){}); }
+  liff.init({ liffId: LIFF_ID }).then(function(){
   // 網址上的參數要等 liff.init 完成後才讀得到
   var q = new URLSearchParams(location.search); go = q.get('go') || ''; pick = q.get('pick') || '';
   begin();
 }).catch(function(e){ showLogin('LINE 登入沒有成功，請重新打開。（' + (e.code || e.message) + '）'); });
+}
 </script>
 </body>
 </html>
