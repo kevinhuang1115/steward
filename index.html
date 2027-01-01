@@ -116,7 +116,7 @@ var token = '', go = '',  D = null, page = 'dash', owner = '全部', month = '',
 var draft = { income: false, all: false }, pick = '';
 var CATS = { '資產': ['銀行存款','現金','台股','美股','ETF','基金','保單','不動產','退休金'], '負債': ['房貸','信用卡','信貸','車貸'] };
 var OTHER = '其他（自行輸入）';
-var MODES = { manual: '直接輸入金額', stock: '股票、ETF（自動更新股價）', fund: '基金（輸入單位數和淨值）', fx: '外幣存款（自動換算匯率）' };
+var MODES = { manual: '直接輸入金額', stock: '股票、ETF（自動更新股價）', fund: '基金（國內基金自動更新淨值）', fx: '外幣存款（自動換算匯率）' };
 function $(id){ return document.getElementById(id); }
 function money(n){ return (n < 0 ? '-$' : '$') + Math.abs(Math.round(n)).toLocaleString('zh-TW'); }
 function short(n){ var a = Math.abs(n); return a >= 1e8 ? +(n / 1e8).toFixed(1) + '億' : a >= 1e4 ? +(n / 1e4).toFixed(a >= 1e6 ? 0 : 1) + '萬' : String(Math.round(n)); }
@@ -392,7 +392,7 @@ function monthlyCard(v){
     same.disabled = true; same.textContent = '處理中';
     call('saveMonthly', [w.map(function(x){ return { id: x.id, amount: x.amount, qty: x.qty, price: x.price, expected: x }; })], function(r){ render(); note(r.conflict ? '對方剛剛改過資料，已換成最新內容，請再按一次。' : '本月資產已全部確認。'); }, function(m){ render(); note(m); });
   });
-  add(v, add(c, el('p', 'small', '還有 ' + w.length + ' 筆待更新。點下面的項目，輸入最新數字。股價和匯率會自動更新。'), same));
+  add(v, add(c, el('p', 'small', '還有 ' + w.length + ' 筆待更新。點下面的項目，輸入最新數字。股價、匯率和國內基金淨值會自動更新。'), same));
 }
 function viewDash(v){
   var t = totals(D.items), now = D.today.slice(0, 7), c = card();
@@ -528,9 +528,9 @@ function viewAssets(v){
   add(c, el('div', '', owner === '全部' ? '淨資產' : owner + '的淨資產'), el('div', 'net', money(sumUp.net)), add(el('div', 'split'), el('span', '', '資產 ' + money(sumUp.assets)), el('span', '', '負債 ' + money(sumUp.debts))));
   add(v, c, t); monthlyCard(v);
   var p = el('div', 'pair'); p.style.marginBottom = '12px';
-  var up = btn('更新股價匯率', '', function(){
+  var up = btn('更新市場價格', '', function(){
     up.disabled = true; up.textContent = '更新中';
-    call('refreshPrices', [], function(r, sec){ render(); note(r.failed.length ? '沒有更新成功，保留原值：' + r.failed.join('、') : '股價和匯率已更新，花了 ' + sec + ' 秒。'); }, function(m){ up.disabled = false; up.textContent = '更新股價匯率'; note(m); });
+    call('refreshPrices', [], function(r, sec){ render(); note(r.failed.length ? '沒有更新成功，保留原值：' + r.failed.join('、') : '股價、匯率和基金淨值已更新，花了 ' + sec + ' 秒。'); }, function(m){ up.disabled = false; up.textContent = '更新市場價格'; note(m); });
   });
   add(v, add(p, btn('＋ 新增項目', '', function(){ openItem(null); }), up));
   var groups = {}, order = [], wait = waiting();
