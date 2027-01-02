@@ -39,7 +39,8 @@ button:disabled{opacity:.55}
 .debt,.danger,.err{color:var(--bad)}
 .err{font-size:14px;margin:8px 0 0}
 .wide{width:100%;margin-bottom:12px}
-#view>select{background:var(--card);font-weight:600;padding:0 16px}
+.ym{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
+.ym select{background:var(--card);font-weight:600;padding:0 16px}
 .picks{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:8px}
 .picks button{min-height:60px;padding:0 4px;font-size:17px;font-weight:600}
 .group~.picks button{min-height:30px;height:30px;line-height:1;border-radius:8px}
@@ -136,7 +137,7 @@ li{margin:4px 0}
 </form></dialog>
 <script>
 var LIFF_ID = '2013514754-OZ7I3VAZ', API = 'https://script.google.com/macros/s/AKfycbxiw5RMIeOv_TgPgQltED6pOv5nSD9jlTbDvqrF-NX9mhKVLD9o2N-qbIPv5XTazuF0uQ/exec';
-var token = '', go = '',  D = null, page = 'dash', owner = '全部', month = '', dlg = null;
+var token = '', go = '',  D = null, page = 'dash', owner = '全部', month = '', whole = false, dlg = null;
 var draft = { all: false }, pick = '';
 var CATS = { '資產': ['銀行存款','現金','台股','美股','ETF','基金','保單','不動產','退休金'], '負債': ['房貸','信用卡','信貸','車貸'] };
 var OTHER = '其他（自行輸入）';
@@ -193,6 +194,24 @@ function ofMonth(m){
   var rs = D.records.filter(function(r){ return r.date.slice(0, 7) === m; });
   var inc = incomeSum(incomeOf(m)), out = sum(rs, function(r){ return r.income ? 0 : r.amount; });
   return { records: rs, income: inc, expense: out, left: inc - out };
+}
+/** 一整年，從開始記帳的月份算到這個月。有月份沒設定收入時，收入算 0，不拿部分月份的收入算佔比。 */
+function ofYear(y){
+  var first = firstMonth(), now = D.today.slice(0, 7), ms = [], i, m;
+  for (i = 1; i <= 12; i++){ m = y + '-' + ('0' + i).slice(-2); if (m >= first && m <= now) ms.push(m); }
+  var inc = ms.map(function(x){ return incomeSum(incomeOf(x)); }), rs = D.records.filter(function(r){ return r.date.slice(0, 4) === y; }), out = sum(rs, function(r){ return r.income ? 0 : r.amount; });
+  var total = inc.every(Boolean) ? sum(inc, Number) : 0;
+  return { records: rs, income: total, part: !total && inc.some(Boolean), expense: out, left: total - out, months: ms };
+}
+function firstMonth(){ return D.records.reduce(function(a, r){ return r.date < a ? r.date : a; }, D.today).slice(0, 7); }
+function yearReport(y, o){
+  var rs = o.records.filter(function(r){ return !r.income; }), g = groupBy(rs, function(r){ return r.group; }), m = groupBy(rs, function(r){ return r.date.slice(0, 7); }), base = o.income || o.expense, prev = ofYear(String(y - 1));
+  if (!rs.length) return ['這一年沒有支出紀錄。'];
+  var ls = [(o.income ? '收入 ' + money(o.income) + '，' : '') + '支出 ' + money(o.expense) + (o.income ? '，佔收入 ' + percent(o.expense, o.income) : '') + '，平均每月支出 ' + money(o.expense / o.months.length) + '。'];
+  ls.push('支出最多的是' + g.slice(0, 3).map(function(x){ return x[0] + ' ' + money(x[1]) + '（' + (o.income ? '佔收入 ' : '') + percent(x[1], base) + '）'; }).join('、') + '。');
+  ls.push('支出最高的月份是 ' + Number(m[0][0].slice(5)) + ' 月，' + money(m[0][1]) + '。');
+  if (o.months.length === 12 && prev.months.length === 12) ls.push('比前一年' + (o.expense < prev.expense ? '減少 ' : '增加 ') + money(Math.abs(o.expense - prev.expense)) + '。');
+  return ls;
 }
 function percent(a, b){ return Math.round(a / b * 100) + '%'; }
 function groupBy(rs, f){
@@ -422,13 +441,19 @@ function render(){
   if (D.partial && page !== 'money') return add(v, el('p', 'small', '載入中，請稍候'));
   ({ dash: viewDash, money: viewMoney, assets: viewAssets, goals: viewGoals })[page](v);
 }
-function monthPicker(v){
-  var s = el('select', 'wide'), now = D.today.slice(0, 7);
-  s.setAttribute('aria-label', '月份');
-  var first = D.records.reduce(function(a, r){ return r.date < a ? r.date : a; }, D.today).slice(0, 7), n = Math.max(13, diffMonths(first, now) + 1);
-  for (var i = 0; i < n; i++){ var o = el('option', '', mName(addMonths(now, -i))); o.value = addMonths(now, -i); add(s, o); }
-  s.value = month; s.onchange = function(){ month = s.value; render(); };
-  add(v, s);
+/** 年和月分開選。all 為 true 時，月份可以選「全年」。 */
+function monthPicker(v, all){
+  var now = D.today.slice(0, 7), first = firstMonth(), from = addMonths(now, -12), box = el('div', 'ym'), i;
+  if (first < from) from = first;
+  function pick(label, list, value, change){
+    var s = select(list, value); s.setAttribute('aria-label', label); s.onchange = function(){ change(s.value); render(); }; add(box, s);
+  }
+  var ys = [], ms = all ? [['', '全年']] : [], y = month.slice(0, 4);
+  for (i = Number(now.slice(0, 4)); i >= Number(from.slice(0, 4)); i--) ys.push([String(i), i + ' 年']);
+  for (i = 12; i; i--){ var m = y + '-' + ('0' + i).slice(-2); if (m >= from && m <= now) ms.push([m, i + ' 月']); }
+  pick('年', ys, y, function(x){ var m = x + month.slice(4); month = m > now ? now : m < from ? from : m; });
+  pick('月份', ms, all && whole ? '' : month, function(x){ if (all) whole = !x; if (x) month = x; });
+  add(v, box);
 }
 function monthlyCard(v){
   var w = waiting(), c = card('本月資產更新');
@@ -448,17 +473,17 @@ function viewDash(v){
   var first = D.months.filter(function(m){ return m.month === now; })[0];
   if (first){ var d = t.net - (first.assets - first.debts); add(s, el('span', '', '比月初 ' + (d > 0 ? '+' : '') + money(d))); }
   if (!D.locked){ add(c, s); add(v, c); monthlyCard(v); tripCard(v); }
-  monthPicker(v);
-  var o = ofMonth(month); c = card(mName(month) + '收支'); var g = el('div', 'tiles');
-  (o.income ? [['每月收入', money(o.income)], ['支出', money(o.expense)], ['支出佔收入', percent(o.expense, o.income)], [o.left < 0 ? '超支' : '結餘', money(Math.abs(o.left))]] : [['支出', money(o.expense)]]).forEach(function(x){ var e = el('div', 'small', x[0]); add(e, el('b', 'num', x[1])); e.lastChild.style.color = 'var(--ink)'; add(g, e); });
+  monthPicker(v, true);
+  var yr = month.slice(0, 4), span = whole ? yr + ' 年' : mName(month), o = whole ? ofYear(yr) : ofMonth(month); c = card(span + '收支'); var g = el('div', 'tiles');
+  (o.income ? [[whole ? '收入' : '每月收入', money(o.income)], ['支出', money(o.expense)], ['支出佔收入', percent(o.expense, o.income)], [o.left < 0 ? '超支' : '結餘', money(Math.abs(o.left))]] : [['支出', money(o.expense)]]).concat(whole && o.months.length ? [['平均每月支出', money(o.expense / o.months.length)]] : []).forEach(function(x){ var e = el('div', 'small', x[0]); add(e, el('b', 'num', x[1])); e.lastChild.style.color = 'var(--ink)'; add(g, e); });
   var set = btn(o.income ? '調整每月收入' : '設定每月收入', o.income ? '' : 'primary', openIncomes); set.style.marginTop = '12px';
-  add(c, g, !o.income && el('p', 'small', '設定每月收入後，就會算出支出佔收入的比例。'), set); add(v, c);
+  add(c, g, !o.income && el('p', 'small', o.part ? '這一年有些月份沒有設定收入，所以不計算支出佔收入的比例。' : '設定每月收入後，就會算出支出佔收入的比例。'), set); add(v, c);
   var spend = groupBy(o.records.filter(function(r){ return !r.income; }), function(r){ return r.group; });
-  c = card(o.income ? '支出分類（佔收入）' : '支出分類（佔支出）'); add(c, spend.length ? topBars(spend, o.income || o.expense) : el('p', 'small', '這個月還沒有支出紀錄。'), btn('支出統計', 'wide', openStat)); add(v, c);
-  var ms = []; for (var i = 11; i >= 0; i--) ms.push(addMonths(month, -i));
+  c = card(o.income ? '支出分類（佔收入）' : '支出分類（佔支出）'); add(c, spend.length ? topBars(spend, o.income || o.expense) : el('p', 'small', whole ? '這一年沒有支出紀錄。' : '這個月還沒有支出紀錄。'), btn('支出統計與比較', 'wide', openStat)); add(v, c);
+  var ms = whole ? o.months : []; if (!whole) for (var i = 11; i >= 0; i--) ms.push(addMonths(month, -i));
   var os = ms.map(ofMonth);
   if (os.some(function(x){ return x.records.length; })){
-    c = card('近一年收支'); add(c, chart('column', ms, (os.some(function(x){ return x.income; }) ? [{ name: '收入', color: 'var(--s1)', values: os.map(function(x){ return x.income; }) }] : []).concat([{ name: '支出', color: 'var(--s2)', values: os.map(function(x){ return x.expense; }) }]), function(i){
+    c = card(whole ? yr + ' 年各月收支' : '近一年收支'); add(c, chart('column', ms, (os.some(function(x){ return x.income; }) ? [{ name: '收入', color: 'var(--s1)', values: os.map(function(x){ return x.income; }) }] : []).concat([{ name: '支出', color: 'var(--s2)', values: os.map(function(x){ return x.expense; }) }]), function(i){
       var rs = os[i].records.filter(function(r){ return !r.income; }); if (!rs.length) return null;
       return function(){ var d = bars(groupBy(rs, function(r){ return r.group; }), os[i].expense);
       return add(d, btn('看細項和紀錄', 'wide', function(){ stat = { what: '', kind: 'm', m: ms[i], y: ms[i].slice(0, 4), a: ms[i] + '-01', z: D.today, trend: '12' }; openStat(); })); };
@@ -473,9 +498,9 @@ function viewDash(v){
     c = card('目標進度');
     goalsByDate().forEach(function(x){ add(c, goalMeter(x)); }); add(v, c);
   }
-  c = card(mName(month) + '摘要'); var u = el('ul'), lines = report(month); lines.forEach(function(l){ add(u, el('li', '', l)); });
+  c = card(span + '摘要'); var u = el('ul'), lines = whole ? yearReport(yr, o) : report(month); lines.forEach(function(l){ add(u, el('li', '', l)); });
   add(c, u); var say = el('p', 'small'), copy = btn('複製摘要', '', function(){
-    var a = el('textarea'); a.value = mName(month) + '摘要\n' + lines.join('\n'); add(document.body, a); a.select();
+    var a = el('textarea'); a.value = span + '摘要\n' + lines.join('\n'); add(document.body, a); a.select();
     say.textContent = document.execCommand('copy') ? '已複製。' : '無法複製，請長按文字選取。'; a.remove();
   }); copy.style.margin = '12px 0 4px'; add(c, copy, say); add(v, c);
 }
@@ -876,7 +901,7 @@ function openFixed(f){
     return ['saveFixed', f ? f.id : '', { group: c[0], cat: c[1], amount: need(a, '請輸入金額。'), owner: who.input.value, note: memo.input.value, tags: tags.value(), day: Number(day.input.value), start: need(begin.input.value, '請選擇開始年月。'), end: till.input.value ? need(end.input.value, '請選擇結束年月。') : '' }];
   }, del: f && { name: f.note || f.cat, req: ['deleteFixed', f.id], undo: ['deleteFixed', f.id, true] } });
 }
-/** 支出統計：某一項在某個月份、年度或自訂期間的總額。選過的條件會記到關閉 APP 為止。 */
+/** 支出統計與比較：某一項在某個月份、年度或自訂期間的總額。選過的條件會記到關閉 APP 為止。 */
 var stat = null;
 function openStat(){
   var b = el('div'), out = el('div'), today = D.today, now = today.slice(0, 7), spend = D.records.filter(function(r){ return !r.income; });
@@ -890,7 +915,7 @@ function openStat(){
   tags.forEach(function(t){ whats.push(['t\n' + t, '標籤：' + t]); });
   for (i = 0; i <= diffMonths(first.slice(0, 7), now); i++) ms.push([addMonths(now, -i), mName(addMonths(now, -i))]);
   for (i = Number(today.slice(0, 4)); i >= Number(first.slice(0, 4)); i--) ys.push([String(i), i + ' 年']);
-  var o = stat || { what: '', kind: 'm', m: month, y: today.slice(0, 4), a: first, z: today, trend: '12' };
+  var o = stat || { what: '', kind: page === 'dash' && whole ? 'y' : 'm', m: month, y: month.slice(0, 4), a: first, z: today, trend: '12' };
   function pickFrom(list, v){ return list.some(function(x){ return x[0] === v; }) ? v : list[0][0]; }
   var what = field('項目', select(whats, pickFrom(whats, o.what)), 'sWhat'), kind = field('期間', select([['m', '月份'], ['y', '年度'], ['d', '自訂期間']], o.kind), 'sKind');
   var m = field('月份', select(ms, pickFrom(ms, o.m)), 'sMonth'), y = field('年度', select(ys, pickFrom(ys, o.y)), 'sYear'), from = field('開始日期', input(o.a, '', { type: 'date', max: today }), 'sFrom'), to = field('結束日期', input(o.z, '', { type: 'date', max: today }), 'sTo');
@@ -972,7 +997,7 @@ function openStat(){
   [kind, m, y].forEach(function(f){ f.input.onchange = function(){ fillVs(); draw(); }; });
   trend.input.onchange = function(){ drawTrend(endMonth); };
   add(b, what, kind, m, y, from, to, vs, out); out.className = 'stat'; fillVs(); draw();
-  open({ title: '支出統計', body: b });
+  open({ title: '支出統計與比較', body: b });
 }
 /** 每月收入設定：可分段，從開始年月起適用，直到下一筆設定。 */
 function openIncomes(){
