@@ -24,6 +24,12 @@ button:disabled{opacity:.55}
 .primary{background:var(--main);color:var(--on);border-color:var(--main);font-weight:600}
 .login{display:flex;align-items:center;justify-content:center;text-decoration:none;background:#06c755;border-color:#06c755;color:#08240f;font-weight:700;margin-top:20px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:12px}
+.act{background:var(--main);border-color:var(--main);color:var(--on)}
+.act .small,.act .err{color:var(--on)}
+.act .err{font-weight:600}
+.act button{border-color:transparent}
+.act .primary{background:var(--card);color:var(--main)}
+.act :focus-visible{outline-color:var(--on)}
 .num{font-variant-numeric:tabular-nums;white-space:nowrap}
 .net{font-size:34px;font-weight:700;line-height:1.2}
 .small{font-size:14px;color:var(--sub)}
@@ -167,7 +173,8 @@ function short(n){ var a = Math.abs(n); return a >= 1e8 ? +(n / 1e8).toFixed(1) 
 function el(tag, cls, text){ var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
 function add(parent){ for (var i = 1; i < arguments.length; i++) if (arguments[i]) parent.appendChild(arguments[i]); return parent; }
 function btn(text, cls, fn){ var b = el('button', cls, text); b.type = 'button'; b.onclick = fn; return b; }
-function card(title){ var c = el('div', 'card'); if (title) add(c, el('h3', '', title)); return c; }
+/** act：以按鈕為主的外框用主題綠底，讓按鈕凸顯。數字、圖表和清單用一般白底。 */
+function card(title, act){ var c = el('div', act ? 'card act' : 'card'); if (title) add(c, el('h3', '', title)); return c; }
 function num(s){ var v = String(s).replace(/[,\s$元]/g, ''); return /^\d+(\.\d+)?$/.test(v) ? Number(v) : NaN; }
 function sum(list, f){ return list.reduce(function(n, x){ return n + f(x); }, 0); }
 function mName(m){ return Number(m.slice(0, 4)) + ' 年 ' + Number(m.slice(5)) + ' 月'; }
@@ -492,7 +499,7 @@ function monthPicker(v, all){
   add(v, box);
 }
 function monthlyCard(v){
-  var w = waiting(), c = card('本月資產更新');
+  var w = waiting(), c = card('本月資產更新', true);
   if (!w.length) return;
   if (page !== 'assets') return add(v, add(c, el('p', 'small', '還有 ' + w.length + ' 筆沒有確認最新數字。'), btn('去更新', 'primary', function(){ page = 'assets'; note(''); render(); scrollTo(0, 0); })));
   var same = btn('其餘都沒有變', '', function(){
@@ -503,7 +510,7 @@ function monthlyCard(v){
 }
 function viewDash(v){
   var t = totals(D.items), now = D.today.slice(0, 7), c = card();
-  if (D.locked) add(v, add(card('資產'), el('p', 'small', '輸入密碼後才會顯示淨資產、資產分布和趨勢。'), btn(D.pinSet ? '輸入密碼' : '設定密碼', 'primary', function(){ page = 'assets'; note(''); render(); scrollTo(0, 0); })));
+  if (D.locked) add(v, add(card('資產', true), el('p', 'small', '輸入密碼後才會顯示淨資產、資產分布和趨勢。'), btn(D.pinSet ? '輸入密碼' : '設定密碼', 'primary', function(){ page = 'assets'; note(''); render(); scrollTo(0, 0); })));
   add(c, el('div', '', '淨資產'), el('div', 'net', money(t.net)));
   var s = el('div', 'split'); add(s, el('span', '', '資產 ' + money(t.assets)), el('span', '', '負債 ' + money(t.debts)));
   var first = D.months.filter(function(m){ return m.month === now; })[0];
@@ -652,7 +659,7 @@ function openEdit(){
   open({ title: '項目增修', body: b });
 }
 function viewMoney(v){
-  var c = card(), ranked = rank(D).filter(function(x){ return x[0] === '支出'; });
+  var c = card('', true), ranked = rank(D).filter(function(x){ return x[0] === '支出'; });
   var groups = rankGroups(D), inside = ranked.filter(function(x){ return x[1] === draft.group; }), g = el('div', 'picks');
   function go(x){ draft.group = ''; draft.more = false; render(); openPad(x); }
   if (inside.length){
@@ -754,7 +761,7 @@ var lock = null, changing = false;
 /** 輸入、設定或更換密碼，都用同一個數字鍵盤，一次輸入一組。 */
 function viewLock(v){
   var steps = changing ? ['輸入目前的密碼', '輸入新密碼', '再輸入一次新密碼'] : D.pinSet ? ['輸入資產密碼'] : ['設定 4 位數密碼', '再輸入一次密碼'];
-  var done = [], n = '', sending = false, c = card(), title = el('h3', '', steps[0]), dots = el('div', 'dots'), err = el('p', 'err'), ok = btn('確定', 'primary wide', enter);
+  var done = [], n = '', sending = false, c = card('', true), title = el('h3', '', steps[0]), dots = el('div', 'dots'), err = el('p', 'err'), ok = btn('確定', 'primary wide', enter);
   title.style.textAlign = dots.style.textAlign = err.style.textAlign = 'center'; title.style.fontSize = '18px'; err.setAttribute('role', 'alert'); dots.setAttribute('role', 'status'); ok.style.margin = '12px 0'; err.style.minHeight = '21px'; err.style.margin = '0 0 8px';
   function show(m){ title.textContent = steps[done.length]; dots.textContent = '●●●●'.slice(0, n.length) + '○○○○'.slice(n.length); dots.setAttribute('aria-label', '已輸入 ' + n.length + ' 位'); err.textContent = m || ''; }
   function press(k){ if (sending || k === '.') return; n = k === '清除' ? '' : k === '⌫' ? n.slice(0, -1) : (n + k).slice(0, 4); show(); }
@@ -816,7 +823,7 @@ function viewGoals(v){
   if (!D.locked && saved > assets) add(c, el('p', 'err', '各目標的「已準備」合計 ' + money(saved) + '，超過目前資產 ' + money(assets) + '，可能重複計算。'));
   add(v, c);
   list.forEach(function(g){
-    if (g.hide) return add(v, add(card(g.name), el('p', 'small', '這個目標用保單準備，輸入密碼後才會顯示試算。'), btn('輸入密碼', 'primary', toAssets)));
+    if (g.hide) return add(v, add(card(g.name, true), el('p', 'small', '這個目標用保單準備，輸入密碼後才會顯示試算。'), btn('輸入密碼', 'primary', toAssets)));
     var gap = 0, x = calc(g, now), pay = Math.min(left, x.monthly), c = card(), retire = g.type === '退休', u = el('ul'), tip = function(s){ add(u, el('li', '', s)); };
     if (av) left -= pay;
     add(c, goalMeter(g));
