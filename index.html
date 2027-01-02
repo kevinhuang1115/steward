@@ -41,6 +41,8 @@ button:disabled{opacity:.55}
 .wide{width:100%;margin-bottom:12px}
 .picks{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:8px}
 .picks button{min-height:60px;padding:0 4px;font-size:17px;font-weight:600}
+.group{margin:16px 0 8px;font-size:15px;color:var(--sub)}
+.group:first-child{margin-top:0}
 .only button{width:100%}
 .trio{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .trio button{padding:0 4px}
@@ -539,8 +541,11 @@ function rank(d){
 }
 function viewMoney(v){
   var c = card(), ranked = rank(D).filter(function(x){ return x[0] === '支出'; });
-  var picks = el('div', 'picks');
-  (draft.all ? ranked : ranked.slice(0, 3)).forEach(function(x){ var b = btn(x[2], '', function(){ if (draft.all){ draft.all = false; render(); } openPad(x); }); b.title = x[1]; add(picks, b); });
+  var picks = el('div'), groups = [];
+  function pickRow(list){ var g = el('div', 'picks'); list.forEach(function(x){ var b = btn(x[2], '', function(){ if (draft.all){ draft.all = false; render(); } openPad(x); }); b.title = x[1]; add(g, b); }); add(picks, g); }
+  // 展開時依大類分組，常用的大類和項目排前面
+  if (draft.all){ ranked.forEach(function(x){ if (groups.indexOf(x[1]) < 0) groups.push(x[1]); }); groups.forEach(function(g){ add(picks, el('h3', 'group', g)); pickRow(ranked.filter(function(x){ return x[1] === g; })); }); }
+  else pickRow(ranked.slice(0, 3));
   var p = el('div', 'trio');
   if (ranked.length > 3) add(p, btn(draft.all ? '收起' : '其他項目', '', function(){ draft.all = !draft.all; render(); }));
   add(c, picks, add(p, btn('增修項目', '', openCats), btn('增修標籤', '', openTags), btn('每月固定支出', '', openFixedList))); add(v, c);
