@@ -67,7 +67,6 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
 label{display:block;font-size:14px;color:var(--sub);margin:12px 0 4px}
 input,select{font:inherit;width:100%;height:48px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);min-width:0}
 .big{font-size:22px}
-input[type=file]{padding:10px 12px}
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .pair>div{min-width:0}
 .actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:16px}
@@ -532,7 +531,6 @@ function viewMoney(v){
     add(v, h, list);
   });
   if (!o.records.length) add(v, el('p', 'small', '這個月還沒有紀錄。'));
-  add(v, btn('匯入天天記帳', 'wide', openImport));
 }
 /** 畫面上的數字鍵盤，不必等手機鍵盤跳出來。left 是左下角的鍵。 */
 function keypad(left, press){
@@ -833,29 +831,6 @@ function openFixed(f){
     var a = needNum(amount.input.value, '請輸入金額。'), c = cat.input.value.split('\n');
     return ['saveFixed', f ? f.id : '', { group: c[0], cat: c[1], amount: need(a, '請輸入金額。'), owner: who.input.value, note: memo.input.value, tags: tags.value(), day: Number(day.input.value), start: need(begin.input.value, '請選擇開始年月。'), end: till.input.value ? need(end.input.value, '請選擇結束年月。') : '' }];
   }, del: f && { name: f.note || f.cat, req: ['deleteFixed', f.id], undo: ['deleteFixed', f.id, true] } });
-}
-/** 先預覽再匯入，同一份檔案不會重複記。 */
-function openImport(){
-  var b = el('div'), file = field('天天記帳匯出的 CSV 檔', input('', '', { type: 'file', accept: '.csv,text/csv' }), 'iFile'), out = el('div'), text = '', ready = false;
-  add(b, file, out); out.setAttribute('aria-live', 'polite');
-  file.input.onchange = function(){
-    var f = file.input.files[0]; ready = false; $('dErr').hidden = true; if (!f) return;
-    var mine = dlg, r = new FileReader(); out.textContent = '正在比對項目，請稍候';
-    r.onerror = function(){ out.textContent = ''; dialogError('無法讀取這份檔案。'); };
-    r.onload = function(){
-      text = r.result;
-      call('importCsv', [text, false], function(p){
-        if (dlg !== mine) return;
-        out.textContent = ''; ready = p.count > 0;
-        add(out, el('p', '', p.count ? '可匯入 ' + p.count.toLocaleString() + ' 筆，' + p.from + ' 到 ' + p.to + '。' : '沒有新的紀錄可以匯入。'), p.count && el('p', 'small', '支出 ' + money(p.expense) + '，收入 ' + money(p.income) + '。'),
-          p.repeated && el('p', 'small', '已匯入過 ' + p.repeated + ' 筆，不會重複記。'), p.skipped.length && el('p', 'small', '略過 ' + p.skipped.length + ' 筆：' + p.skipped.slice(0, 5).join('；')));
-        if (p.count){ var t = table(['原類別', '記到', '筆數'], p.map.map(function(m){ return [m[0], m[1] + '／' + m[2], m[3]]; })); t.open = true; t.firstChild.textContent = '項目對應'; add(out, t); }
-      }, function(m){ if (dlg !== mine) return; out.textContent = ''; dialogError(m); });
-    };
-    r.readAsText(f);
-  };
-  open({ title: '匯入天天記帳', body: b, saveText: '確定匯入', save: function(){ if (!ready) throw '請先選擇檔案，等比對完成。'; return ['importCsv', text, true]; },
-    done: function(r){ note('已匯入 ' + r.imported.toLocaleString() + ' 筆。', ['undoImport', r.batch]); } });
 }
 function openTags(){
   var b = el('div');
