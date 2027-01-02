@@ -231,6 +231,8 @@ function im(t){ return Math.floor(t / 12) + '-' + ('0' + (t % 12 + 1)).slice(-2)
  */
 function calcRetire(g, m, n){
   var r = Math.pow(1 + g.rate / 100, 1 / 12) - 1, inf = 1 + g.inflation / 100, up = Math.pow(inf, n / 12), now = mi(m), R = now + n, Y = Math.round(g.years), grown = g.saved * Math.pow(1 + r, n), early = 0, sure = [], more = [], once = [], parts = [], k;
+  // 共同投資以後的獲利有一半留給旅遊，所以只用一半的報酬率
+  grown += (g.invest || 0) * Math.pow(1 + g.rate / 200, n / 12);
   function annuity(k){ return r ? (Math.pow(1 + r, k) - 1) / r : k; }
   var ann = annuity(n); for (k = 0; k < Y; k++){ sure.push(0); more.push(0); parts.push({}); }
   function get(y, name, v){ sure[y] += v; parts[y][name] = (parts[y][name] || 0) + v; }
@@ -677,8 +679,10 @@ function fillWallet(){
 }
 /** 退休目標連結的保單，價值直接讀資產頁的項目，不另外存。每張保單只算一次。 */
 function fillPlan(){
-  var used = {};
+  var used = {}, own = sum(D.items, function(x){ return x.owner === '共同' && !x.debt && (x.mode === 'stock' || x.mode === 'fund') ? x.amount : 0; }), trip = D.trip && D.trip.available || 0;
   goalsByDate().forEach(function(g){
+    // 共同投資扣掉旅遊可以動用的獲利，只算進最早的退休目標
+    g.invest = g.type === '退休' ? Math.max(0, own - trip) : 0; if (g.type === '退休'){ g.own = own; g.trip = trip; own = trip = 0; }
     g.plan = (g.policies || []).map(function(id){ return D.items.filter(function(x){ return x.id === id && isPolicy(x) && !used[id]; })[0]; }).filter(Boolean).map(function(x){
       var p = x.policy || { premium: 0, times: 12, end: '', rate: 0 }; used[x.id] = 1;
       return p.pays ? { item: x, value: 0, pay: 0, end: p.end, pays: p.pays, start: p.start, bonus: p.bonus || 0, rate: p.rate } : { item: x, value: x.amount, pay: p.premium * p.times / 12 * p.rate, end: p.end };
@@ -933,7 +937,7 @@ function viewGoals(v){
   var c = card('全部目標'); add(c, el('p', '', '每月合計需存 ' + money(need) + '。'));
   if (!av) add(c, el('p', 'small', '設定每月收入，並且記帳滿一個完整月份後，這裡會比較每月結餘夠不夠。'), !incomeOf(now) && btn('設定每月收入', '', openIncomes));
   else add(c, el('p', '', '每月收入 ' + money(av.income) + '，減去最近 ' + av.months + ' 個月的平均支出 ' + money(av.expense) + (av.saving ? '和投資儲蓄 ' + money(av.saving) : '') + '，每月' + (av.left < 0 ? '超支 ' : '結餘 ') + money(Math.abs(av.left)) + '，' + (av.left >= need ? '足夠支應全部目標。' : '還少 ' + money(need - Math.max(0, av.left)) + '。')));
-  var saved = sum(list, function(g){ return g.saved + sum(g.plan, function(x){ return x.value; }); }), assets = totals(D.items).assets;
+  var saved = sum(list, function(g){ return g.saved + g.invest + sum(g.plan, function(x){ return x.value; }); }), assets = totals(D.items).assets;
   if (saved > assets) add(c, el('p', 'err', '各目標的「已準備」合計 ' + money(saved) + '，超過目前資產 ' + money(assets) + '，可能重複計算。'));
   add(v, c);
   list.forEach(function(g){
@@ -941,7 +945,7 @@ function viewGoals(v){
     if (av) left -= pay;
     add(c, goalMeter(g));
     if (retire) c.className += ' plan';
-    if (retire){ lines(c, [['退休時預估會有', money(x.have)], ['退休時需要', money(x.fund)]]); add(c, el('p', 'small', '「需要」已經扣掉退休後領的年金和保單生存金，只算保證的部分。')); if (x.bonus) lines(c, [['加上紅利（不保證）後需要', money(x.bonus.fund)], ['加上紅利後每月需存', money(x.bonus.monthly)]]); }
+    if (retire){ lines(c, [['退休時預估會有', money(x.have)], ['退休時需要', money(x.fund)]]); add(c, el('p', 'small', '「需要」已經扣掉退休後領的年金和保單生存金，只算保證的部分。')); if (g.invest) add(c, el('p', 'small', '「會有」已經算進共同投資 ' + money(g.invest) + '：現值 ' + money(g.own) + (g.trip ? '，扣掉旅遊可以動用的 ' + money(g.trip) : '') + '。以後的獲利也只算一半，另一半留給旅遊。')); if (x.bonus) lines(c, [['加上紅利（不保證）後需要', money(x.bonus.fund)], ['加上紅利後每月需存', money(x.bonus.monthly)]]); }
     add(c, el('p', '', retire ? '每月生活費 ' + money(g.target / 12) + '（今天的幣值），退休後 ' + g.years + ' 年。' : '目標 ' + money(g.target) + '，' + (g.wallet ? '旅遊錢包已有 ' : '已準備 ') + money(g.saved) + '。'));
     if (!x.gap) add(c, el('p', '', '依目前的假設已經足夠。'));
     else if (!x.n) add(c, el('p', 'err', '已到目標月份，還差 ' + money(x.gap) + '。請調整日期或金額。'));
@@ -1425,7 +1429,7 @@ function openGoal(g){
   var pay = field('用什麼錢支付', select([['', '自己存（填已準備的金額）'], ['w', '旅遊錢包（共同投資獲利）']], o.wallet ? 'w' : ''), 'gPay');
   var years = field('退休後要支應幾年', input(o.years || 25, 'numeric'), 'gYears'), other = field('其他每月收入（「退休後的收入」沒有的才填）', input(Math.round(o.other / 12), 'numeric'), 'gOther'), rate = field('假設年報酬率 %', input(o.rate, 'decimal'), 'gRate'), inf = field('假設通膨率 %', input(o.inflation, 'decimal'), 'gInf');
   var extra = add(el('div'), plan, years, other, add(el('div', 'pair'), rate, inf), el('p', 'small', '報酬率和通膨率只是假設。保單要扣管理費和保險成本，報酬率請填扣掉費用後的保守數字。有逐年給付表的保單直接用保單上的金額，不受報酬率影響。'));
-  function sync(){ var r = type.input.value === '退休'; extra.hidden = !r; pay.hidden = r; saved.hidden = !r && pay.input.value === 'w'; target.firstChild.textContent = r ? '退休後每月生活費（用今天的幣值）' : '需要的總金額'; mon.hidden = r; stops.hidden = !r; mon.firstChild.textContent = '需要用錢的年月'; saved.firstChild.textContent = r ? '保單以外，已經準備好的金額' : '已經準備好的金額'; }
+  function sync(){ var r = type.input.value === '退休'; extra.hidden = !r; pay.hidden = r; saved.hidden = !r && pay.input.value === 'w'; target.firstChild.textContent = r ? '退休後每月生活費（用今天的幣值）' : '需要的總金額'; mon.hidden = r; stops.hidden = !r; mon.firstChild.textContent = '需要用錢的年月'; saved.firstChild.textContent = r ? '保單和共同投資以外，已經準備好的金額' : '已經準備好的金額'; }
   type.input.onchange = pay.input.onchange = sync; sync(); add(b, type, name, target, mon, stops, pay, saved, extra);
   open({ title: g ? '編輯目標' : '新增目標', body: b, save: function(){
     var r = type.input.value === '退休', x = { type: type.input.value, name: need(name.input.value.trim(), '請輸入名稱。'), target: need(needNum(target.input.value, '請輸入金額。'), '請輸入金額。'), month: r ? need([hus.input.value, wife.input.value].sort()[1], '請至少填一個人的退休年月。') : need(mon.input.value, '請選擇年月。'), saved: needNum(saved.input.value || '0', '已準備的金額不正確。'), rate: 0, inflation: 0, years: 0, other: 0 };
