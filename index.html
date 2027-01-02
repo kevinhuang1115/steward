@@ -257,9 +257,13 @@ function calcRetire(g, m, n){
 // ---------- 退休收入估算 ----------
 
 /** 依 2026 年 1 月修正的勞工保險條例、勞保局和衛福部公告；查詢日期 2027-01-02。金額調整時只改這裡。 */
-var LAW = { national: 21103, nationalAdd: 5000, laborTop: 45800, checked: '2027 年 1 月 2 日' };
+var LAW = { national: 21103, nationalAdd: 5000, laborTop: 45800, payRate: 1.1473, life: [23, 23, 22, 21, 20, 19, 19, 18, 17, 16, 16, 15, 14, 13, 13, 12], checked: '2027 年 1 月 2 日' };
+/** 勞退按月領：專戶金額 ÷ 期初年金現值因子 ÷ 12，領到平均餘命為止。life 是 60 到 75 歲的平均餘命，payRate 是勞保局現行利率。 */
+function payOut(amount, age){ var n = LAW.life[Math.max(0, Math.min(15, Math.floor(age) - 60))], v = 1 / (1 + LAW.payRate / 100); return { years: n, month: amount * (1 - Math.pow(v, 1 / 12)) / (1 - Math.pow(v, n)) }; }
 /** 勞保老年年金的法定請領年齡：1957 年以前出生 60 歲，之後每年加 1 歲，1962 年以後 65 歲。 */
 function laborAge(birth){ return Math.min(65, Math.max(60, Number(birth.slice(0, 4)) - 1897)); }
+/** 退休目標的年報酬率，沒有目標時用 2%。 */
+function pRate(){ var g = D.goals.filter(function(g){ return g.type === '退休'; })[0]; return g ? g.rate : 2; }
 /** 這個人的退休年月：以退休目標為準，沒有目標時用問答填的。 */
 function retireOf(who){ return retireAt()[who === '夫' ? 'husband' : 'wife'] || ((D.retire || {})[who] || {}).retire || ''; }
 /**
@@ -289,7 +293,9 @@ function pensions(who, rate){
     if (p.balance === '') missing.push('勞退專戶累計金額');
     else {
       var s = Math.max(at(Math.max(60, p.pensionAge || 60)), end), r = Math.pow(1 + rate / 100, 1 / 12) - 1, k = Math.max(0, s - asOf), w = Math.max(0, Math.min(end, s) - asOf), m = (p.employer || 0) + (p.self || 0);
-      put('勞退專戶', p.balance * Math.pow(1 + r, k) + m * (r ? (Math.pow(1 + r, w) - 1) / r : w) * Math.pow(1 + r, k - w), s, { lump: true, note: '以年報酬率 ' + rate + '% 估算的累計金額' });
+      var all = p.balance * Math.pow(1 + r, k) + m * (r ? (Math.pow(1 + r, w) - 1) / r : w) * Math.pow(1 + r, k - w), by = payOut(all, (s - b) / 12);
+      if (p.pensionWay === '按月領') put('勞退月退休金', by.month, s, { end: im(s + by.years * 12 - 1), note: '以年報酬率 ' + rate + '% 估算，開始領時專戶約 ' + money(all) + '，分 ' + by.years + ' 年領完，每 3 個月發一次' });
+      else put('勞退專戶', all, s, { lump: true, note: '以年報酬率 ' + rate + '% 估算的累計金額' });
       if (p.employer === '') missing.push('勞退每月提繳');
     }
   }
@@ -303,7 +309,7 @@ function pensions(who, rate){
   return { list: list, missing: missing };
 }
 /** 那個月已經在領的年金和其他退休收入。 */
-function pensionAt(m){ return sum(pensions('夫', 0).list.concat(pensions('妻', 0).list), function(x){ return !x.lump && x.start <= m && (!x.end || m <= x.end) ? x.amount : 0; }); }
+function pensionAt(m){ return sum(pensions('夫', pRate()).list.concat(pensions('妻', pRate()).list), function(x){ return !x.lump && x.start <= m && (!x.end || m <= x.end) ? x.amount : 0; }); }
 function laterMonth(g, m, pay){
   for (var n = calc(g, m).n + 1; n <= 600; n++) if (calc(g, m, n).monthly <= pay) return addMonths(m, n);
   return '';
@@ -988,7 +994,7 @@ function viewGoals(v){
 
 /** 夫妻各自的退休收入估算，和問答入口。 */
 function retireCard(v){
-  var g = D.goals.filter(function(g){ return g.type === '退休'; })[0], rate = g ? g.rate : 2, c = card('退休後的收入');
+  var rate = pRate(), c = card('退休後的收入');
   ['夫', '妻'].forEach(function(who){
     var x = pensions(who, rate), p = (D.retire || {})[who]; add(c, el('h3', '', who));
     if (!p) add(c, el('p', 'small', '回答幾個問題，就會估算勞保年金、勞退和國民年金每月大約可以領多少。不知道的可以先跳過。'));
@@ -996,12 +1002,12 @@ function retireCard(v){
     if (p && x.missing.length) add(c, el('p', 'small', '還沒有計入，缺少：' + x.missing.join('、') + '。'));
     var b = btn(p ? '修改' + who + '的回答' : '開始回答（' + who + '）', p ? '' : 'primary', function(){ openRetire(who); }); b.style.margin = '8px 0 16px'; add(c, b);
   });
-  if (D.retire && (D.retire['夫'] || D.retire['妻'])) add(c, el('p', 'small', '這是估算，不是勞保局核定的金額。勞保和國保用目前的投保薪資計算，勞退以一次領計算。依勞工保險條例、勞工退休金條例、國民年金的規定，' + LAW.checked + '查詢；制度以後可能修改。'));
+  if (D.retire && (D.retire['夫'] || D.retire['妻'])) add(c, el('p', 'small', '這是估算，不是勞保局核定的金額。勞保和國保用目前的投保薪資計算，勞退按月領是用勞保局現行的平均餘命和利率 ' + LAW.payRate + '% 計算，開始領時可能不同。依勞工保險條例、勞工退休金條例、國民年金的規定，' + LAW.checked + '查詢；制度以後可能修改。'));
   add(v, c);
 }
 /** 一次問一組問題，依投保身分跳過不適用的題目。 */
 function openRetire(who){
-  var old = (D.retire || {})[who] || {}, s = Object.assign({ birth: '', kinds: [], laborYears: '', laborNow: true, salary: '', average: '', laborAge: '', nationalYears: '', nationalNow: false, balance: '', employer: '', self: '', pensionAge: '', others: [] }, old), body = el('div'), at = 0, read, mine;
+  var old = (D.retire || {})[who] || {}, s = Object.assign({ birth: '', kinds: [], laborYears: '', laborNow: true, salary: '', average: '', laborAge: '', nationalYears: '', nationalNow: false, balance: '', employer: '', self: '', pensionWay: '', pensionAge: '', others: [] }, old), body = el('div'), at = 0, read, mine;
   // 年資和專戶是上次填的數字，先推算到今天，儲存時才不會少算
   if (old.asOf){ var gone = Math.max(0, mi(D.today.slice(0, 7)) - mi(old.asOf)) / 12; if (s.laborNow && s.laborYears !== '') s.laborYears = Math.round((s.laborYears + gone) * 100) / 100; if (s.nationalNow && s.nationalYears !== '') s.nationalYears = Math.round((s.nationalYears + gone) * 100) / 100; }
   s.others = s.others.slice(); var stop = retireOf(who), age = s.birth && stop ? Math.round((mi(stop) - mi(s.birth)) / 12 * 100) / 100 : '', wasAge = age;
@@ -1030,9 +1036,9 @@ function openRetire(who){
       return function(){ var top = '勞保月投保薪資目前最高 ' + money(LAW.laborTop) + '。'; s.laborYears = opt(y, '年資請輸入數字。', 60, '年資不正確。'); s.laborNow = n.input.checked; s.salary = opt(p, '月投保薪資請輸入數字。', LAW.laborTop, top); s.average = opt(v, '平均請輸入數字。', LAW.laborTop, top); s.laborAge = a.input.value ? +a.input.value : ''; };
     } },
     { title: '勞工退休金（勞退專戶）', on: '勞保', draw: function(b){
-      var t = field('專戶累計金額（含收益）', input(s.balance, 'numeric'), 'qBalance'), e = field('雇主每月提繳', input(s.employer, 'numeric'), 'qEmployer'), f = field('自己每月提繳（沒有就填 0）', input(s.self, 'numeric'), 'qSelf'), a = field('打算幾歲領', select(ages(60, 75, '退休時（最早 60 歲）'), String(s.pensionAge)), 'qPensionAge');
-      add(b, t, add(el('div', 'pair'), e, f), a, small('雇主提繳通常是月提繳工資的 6%。這裡以一次領估算；提繳滿 15 年也可以選擇按月領。'), link());
-      return function(){ s.balance = opt(t, '累計金額請輸入數字。'); s.employer = opt(e, '雇主提繳請輸入數字。', 1000000, '雇主提繳金額不正確。'); s.self = opt(f, '自提請輸入數字。', 1000000, '自提金額不正確。'); s.pensionAge = a.input.value ? +a.input.value : ''; };
+      var t = field('專戶累計金額（含收益）', input(s.balance, 'numeric'), 'qBalance'), e = field('雇主每月提繳', input(s.employer, 'numeric'), 'qEmployer'), f = field('自己每月提繳（沒有就填 0）', input(s.self, 'numeric'), 'qSelf'), a = field('打算幾歲領', select(ages(60, 75, '退休時（最早 60 歲）'), String(s.pensionAge)), 'qPensionAge'), h = field('怎麼領', select([['一次領', '一次領'], ['按月領', '按月領（提繳要滿 15 年）']], s.pensionWay || '一次領'), 'qPensionWay');
+      add(b, t, add(el('div', 'pair'), e, f), a, h, small('雇主提繳通常是月提繳工資的 6%。按月領會領到平均餘命為止，不是終身；65 歲開始領目前是 19 年。'), link());
+      return function(){ s.balance = opt(t, '累計金額請輸入數字。'); s.employer = opt(e, '雇主提繳請輸入數字。', 1000000, '雇主提繳金額不正確。'); s.self = opt(f, '自提請輸入數字。', 1000000, '自提金額不正確。'); s.pensionAge = a.input.value ? +a.input.value : ''; s.pensionWay = h.input.value; };
     } },
     { title: '國民年金', on: '國保', draw: function(b){
       var y = field('國民年金累計年資（年，可以填小數）', input(s.nationalYears, 'decimal'), 'qNational'), n = check('現在還在保國民年金', s.nationalNow); add(b, y, n, small('只算已經繳費的年資。65 歲開始領。'), link());
