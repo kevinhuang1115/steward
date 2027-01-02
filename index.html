@@ -52,6 +52,13 @@ button:disabled{opacity:.55}
 .tags{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
 .tags button{padding:0 12px;border-radius:22px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tags button[aria-pressed=true]{background:var(--main);color:var(--on);border-color:var(--main);font-weight:600}
+.tags .tagbtn{border-radius:10px}
+.tagbtn.has{border-color:var(--main);color:var(--main);font-weight:600}
+.slide{flex-wrap:nowrap;overflow-x:auto;margin:0 -20px 8px;padding:0 20px;scrollbar-width:none}
+.slide::-webkit-scrollbar{display:none}
+.slide button{flex:none;min-height:38px}
+.extra{display:grid;grid-template-columns:auto 1fr;gap:8px;margin:8px 0}
+.extra .tagbtn{padding:0 14px;white-space:nowrap}
 .newtag{display:grid;grid-template-columns:1fr auto;gap:8px;margin:8px 0}
 .pad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .pad button{min-height:54px;padding:0;font-size:24px;touch-action:manipulation;user-select:none;-webkit-user-select:none}
@@ -59,7 +66,8 @@ button:disabled{opacity:.55}
 .val{display:flex;justify-content:space-between;align-items:center;width:100%;min-height:60px;margin:8px 0;gap:12px}
 .val b{font-size:26px}
 .val[aria-pressed=true]{border:2px solid var(--main)}
-.pad-sum{font-size:38px;font-weight:700;text-align:right;line-height:1.2;margin:4px 0 12px;outline:0}
+.pad-sum{font-size:38px;font-weight:700;text-align:right;line-height:1.2;margin:4px 0 12px}
+.pad-sum:focus-visible{outline:0}
 #note{color:var(--sub);font-size:14px;min-height:0}
 #note:not(:empty){margin-bottom:12px}
 #note button{margin-left:8px}
@@ -71,6 +79,15 @@ dialog{border:1px solid var(--line);border-radius:14px;background:var(--card);co
 .dhead{position:sticky;top:0;z-index:2;display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0 -20px 8px;padding:8px 8px 8px 20px;background:var(--card);border-bottom:1px solid var(--line)}
 .dhead h1{margin:0;min-width:0}
 .dhead button{flex:none;width:44px;padding:0;border:0;background:none;font-size:20px;color:var(--sub)}
+/* 記帳鍵盤：全部放進一個畫面。376px 是數字鍵以外的高度，已含展開的標籤列 */
+.quick{padding-bottom:0}
+.quick .dhead{padding-top:4px;padding-bottom:4px;margin-bottom:4px}
+.quick .pad-sum{font-size:34px;margin:0 0 8px}
+.quick input,.quick select{height:44px}
+.quick .pad{gap:6px}
+.quick .pad button{min-height:clamp(38px,calc((100vh - 376px) / 4),54px);min-height:clamp(38px,calc((100dvh - 376px) / 4),54px)}
+.quick .err{margin:6px 0 0}
+.quick .actions{position:sticky;bottom:0;margin:0 -20px;padding:10px 20px 12px;background:var(--card)}
 dialog::backdrop{background:rgba(0,0,0,.45)}
 label{display:block;font-size:14px;color:var(--sub);margin:12px 0 4px}
 input,select{font:inherit;width:100%;height:48px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);min-width:0}
@@ -81,7 +98,7 @@ input,select{font:inherit;width:100%;height:48px;padding:0 12px;border:1px solid
 .stat .net{margin-top:12px}
 .when{grid-template-columns:8fr 5fr}
 /* iPhone 的日期欄會撐出格子，取消原生外觀後才會照欄寬 */
-input[type=date],input[type=month]{-webkit-appearance:none;appearance:none;display:block}
+input[type=date],input[type=month]{-webkit-appearance:none;appearance:none;display:flex;align-items:center}
 input::-webkit-date-and-time-value{text-align:left;margin:0}
 .actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:16px}
 .del{width:100%;margin-top:8px}
@@ -654,26 +671,33 @@ function rankTags(cat){
   D.records.forEach(function(r){ if (r.date >= from) (r.tags || []).forEach(function(t){ count[t] = (count[t] || 0) + (r.cat === cat ? 1000 : 1); }); });
   return (D.tags || []).map(function(t, i){ return [t, (count[t] || 0) * 1000 - i]; }).sort(function(a, b){ return b[1] - a[1]; }).map(function(x){ return x[0]; });
 }
-/** 標籤按鈕：這個項目最常用的先顯示三個，其他點開再選。value() 回傳選到的標籤。 */
-function tagPicker(cat, chosen){
-  var box = el('div'), all = false, on = chosen.slice(), list = rankTags(cat), text = input('', '', { maxLength: 20, placeholder: '新標籤名稱' });
-  text.setAttribute('aria-label', '新標籤名稱');
+/** 標籤：平常只有一個「標籤」按鈕，點了才列出這個大類用過的標籤，其他的再點開。group() 回傳目前的大類。
+    slim 用在記帳鍵盤：box.toggle 和 box 分開放，標籤排成一列左右滑。value() 回傳選到的標籤。 */
+function tagPicker(cat, chosen, group, slim){
+  var box = el('div'), shown = false, all = false, typing = false, on = chosen.slice(), list = rankTags(cat), text = input('', '', { maxLength: 20, placeholder: '新標籤名稱' });
+  var toggle = btn('', 'tagbtn', function(){ shown = !shown; all = typing = false; draw(); if (shown && !list.length) text.focus(); });
+  text.setAttribute('aria-label', '新標籤名稱'); box.toggle = toggle;
   on.forEach(function(t){ if (list.indexOf(t) < 0) list.push(t); });
   function take(){
     var t = text.value.replace(/[、,，#＃]/g, ' ').replace(/\s+/g, ' ').trim(); text.value = '';
     if (t && list.indexOf(t) < 0) list.unshift(t);
     if (t && on.indexOf(t) < 0) on.push(t);
   }
-  function addNew(){ take(); all = false; draw(); }
+  function addNew(){ take(); typing = false; draw(); }
+  function count(){ toggle.textContent = on.length ? '標籤（' + on.length + '）' : '標籤'; toggle.setAttribute('aria-expanded', shown); toggle.classList.toggle('has', !!on.length); }
   function draw(){
-    var row = el('div', 'tags'); box.textContent = '';
-    list.filter(function(t, i){ return all || i < 3 || on.indexOf(t) >= 0; }).forEach(function(t){
-      var b = btn(t, '', function(){ var i = on.indexOf(t); if (i < 0) on.push(t); else on.splice(i, 1); b.setAttribute('aria-pressed', i < 0); });
+    var row = el('div', 'tags' + (slim ? ' slide' : '')), g = group(), used = {}; box.textContent = ''; count();
+    D.records.forEach(function(r){ if (r.group === g) (r.tags || []).forEach(function(t){ used[t] = 1; }); });
+    var mine = list.filter(function(t){ return used[t] || on.indexOf(t) >= 0; }), full = all || !mine.length;
+    if (!slim) add(row, toggle);
+    (shown ? full ? list : mine : slim ? [] : on).forEach(function(t){
+      var b = btn(t, '', function(){ var i = on.indexOf(t); if (i < 0) on.push(t); else on.splice(i, 1); b.setAttribute('aria-pressed', i < 0); count(); });
       b.setAttribute('aria-pressed', on.indexOf(t) >= 0); add(row, b);
     });
-    var more = btn(all ? '收起' : list.length > 3 ? '其他標籤' : '＋ 標籤', '', function(){ all = !all; draw(); if (all && !list.length) text.focus(); });
-    more.setAttribute('aria-expanded', all); add(box, add(row, more));
-    if (all) add(box, add(el('div', 'newtag'), text, btn('加入', '', addNew)));
+    if (shown && !full && mine.length < list.length) add(row, btn('其他標籤', '', function(){ all = true; draw(); }));
+    if (shown && list.length && !typing) add(row, btn('＋ 新增', '', function(){ typing = true; draw(); text.focus(); }));
+    if (row.firstChild) add(box, row);
+    if (shown && (typing || !list.length)) add(box, add(el('div', 'newtag'), text, btn('加入', '', addNew)));
   }
   text.onkeydown = function(e){ if (e.key === 'Enter' && !e.isComposing){ e.preventDefault(); addNew(); } };
   draw(); box.value = function(){ take(); return on.slice(); };
@@ -685,9 +709,9 @@ function openPad(x){
   var date = input(D.today, '', { type: 'date', max: D.today }), who = select(['夫', '妻', '共同'], D.user.role), memo = input('', '', { maxLength: 100, placeholder: '備註（可不填）' });
   date.setAttribute('aria-label', '日期'); who.setAttribute('aria-label', '費用對象'); memo.setAttribute('aria-label', '備註'); show.setAttribute('aria-live', 'polite');
   function press(k){ if (k === '.') return; n = k === '⌫' ? n.slice(0, -1) : (n + k).replace(/^0+/, '').slice(0, 9); show.textContent = money(Number(n || 0)); $('dErr').hidden = true; }
-  memo.style.margin = '8px 0'; var tags = tagPicker(x[2], []);
-  add(b, show, add(el('div', 'pair when'), date, who), tags, memo, keypad('00', press)); show.tabIndex = -1;
-  open({ title: x[2], body: b, saveText: '記下', press: press, focus: show, save: function(){
+  var tags = tagPicker(x[2], [], function(){ return x[1]; }, true);
+  add(b, show, add(el('div', 'pair when'), date, who), add(el('div', 'extra'), tags.toggle, memo), tags, keypad('00', press)); show.tabIndex = -1;
+  open({ title: x[2], body: b, cls: 'quick', saveText: '記下', press: press, focus: show, save: function(){
     if (!(Number(n) >= 1)) throw '請輸入金額。';
     return ['saveRecord', '', { date: need(date.value, '請選擇日期。'), income: x[0] === '收入', group: x[1], cat: x[2], amount: Number(n), owner: who.value, note: memo.value, tags: tags.value() }];
   }, done: function(){ note('已記下 ' + x[2] + ' ' + money(Number(n)) + '。'); } });
@@ -842,7 +866,7 @@ function field(text, input, id){ var d = el('div'), l = el('label', '', text); i
 function input(value, mode, extra){ var i = el('input'); i.value = value === undefined || value === null ? '' : value; i.autocomplete = 'off'; if (mode) i.inputMode = mode; for (var k in extra || {}) i[k] = extra[k]; return i; }
 /** o：{title, save(), del(), delText} 。save 回傳 [函式名, 參數...]，或丟出要顯示的文字。 */
 function open(o){
-  dlg = o; $('dName').textContent = o.title; $('fields').textContent = ''; add($('fields'), o.body);
+  dlg = o; $('dlg').className = o.cls || ''; $('dName').textContent = o.title; $('fields').textContent = ''; add($('fields'), o.body);
   $('del').hidden = !o.del; armed(false); $('dErr').hidden = true; $('save').hidden = !o.save; $('cancel').textContent = o.save ? '取消' : '關閉';
   saveText = o.saveText || '儲存'; busy(false);
   // 先停用關閉鈕，打開視窗時焦點才會落在第一個欄位
@@ -952,7 +976,7 @@ function openRecord(r){
   var b = el('div'), kindCats = rank(D).filter(function(c){ return (c[0] === '收入') === r.income; }).map(function(c){ return [c[1] + '\n' + c[2], c[1] + '／' + c[2]]; }), cur = r.group + '\n' + r.cat;
   if (!kindCats.some(function(c){ return c[0] === cur; })) kindCats.unshift([cur, r.group + '／' + r.cat]);
   var amount = field('金額', input(r.amount, 'numeric', { className: 'big' }), 'rAmount'), cat = field('項目', select(kindCats, cur), 'rCat'), date = field('日期', input(r.date, '', { type: 'date', max: D.today }), 'rDate'), who = field('費用對象', select(['夫', '妻', '共同'], r.owner), 'rWho'), memo = field('備註', input(r.note, '', { maxLength: 100 }), 'rNote');
-  var tags = tagPicker(r.cat, r.tags || []);
+  var tags = tagPicker(r.cat, r.tags || [], function(){ return cat.input.value.split('\n')[0]; });
   add(b, amount, cat, add(el('div', 'pair when'), date, who), el('label', '', '標籤'), tags, memo);
   open({ title: r.income ? '編輯收入' : '編輯支出', body: b, save: function(){
     var a = needNum(amount.input.value, '請輸入金額。'), c = cat.input.value.split('\n');
@@ -977,7 +1001,7 @@ function openFixed(f){
   var days = []; for (var i = 1; i <= 31; i++) days.push([i, i + ' 日']);
   var amount = field('每月金額', input(f ? f.amount : '', 'numeric', { className: 'big' }), 'fAmount'), cat = field('項目', select(cats, cur || undefined), 'fCat'), day = field('每月幾日', select(days, f ? f.day : Number(D.today.slice(8))), 'fDay'), who = field('費用對象', select(['夫', '妻', '共同'], f ? f.owner : D.user.role), 'fWho');
   var begin = field('開始年月', input(f ? f.start : now, '', { type: 'month', min: f && f.start < now ? f.start : now }), 'fStart'), till = field('期間', select([['', '直到取消'], ['m', '設定結束年月']], f && f.end ? 'm' : ''), 'fTill'), end = field('結束年月（含這個月）', input(f ? f.end : '', '', { type: 'month' }), 'fEnd'), memo = field('名稱或備註', input(f ? f.note : '', '', { maxLength: 100, placeholder: '例如：房租' }), 'fNote');
-  var tags = tagPicker(f ? f.cat : '', f ? f.tags : []), hint = el('p', 'small');
+  var tags = tagPicker(f ? f.cat : '', f ? f.tags : [], function(){ return cat.input.value.split('\n')[0]; }), hint = el('p', 'small');
   function sync(){
     end.hidden = !till.input.value;
     var d = Number(day.input.value), past = !f && begin.input.value === now && d <= Number(D.today.slice(8));
