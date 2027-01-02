@@ -91,6 +91,11 @@ svg text{fill:var(--sub);font-size:12px}
 table{width:100%;border-collapse:collapse;font-size:14px}
 td,th{padding:6px 0;text-align:right;border-top:1px solid var(--line);font-weight:400}
 td:first-child,th:first-child{text-align:left}
+.folds{cursor:pointer}
+.fold{min-height:0;padding:4px 0;border:0;background:none;color:inherit;font:inherit;text-align:left}
+.fold::before{content:'▸';display:inline-block;width:16px;color:var(--sub)}
+.fold[aria-expanded=true]::before{content:'▾'}
+.sub td{border-top:0;padding:0 0 12px 16px}
 summary{cursor:pointer;font-size:14px;color:var(--sub);padding:10px 0 0}
 ul{margin:0;padding-left:20px}
 li{margin:4px 0}
@@ -327,7 +332,7 @@ function scale(lo, hi){
 /** kind：line 或 column。series：[{name, color, values}] */
 /** kind：line（資產，刻度貼近數字）、trend（從 0 開始的折線）、column。labels 是月份 2027-01 或年度 2027。 */
 function pName(m){ return m.length === 4 ? m + ' 年' : mName(m); }
-function chart(kind, labels, series){
+function chart(kind, labels, series, more){
   var box = el('div'), W = 496, H = 200, L = 48, B = 24, T = 20, all = [];
   series.forEach(function(s){ all = all.concat(s.values); });
   var lo = Math.min.apply(0, all), hi = Math.max.apply(0, all);
@@ -361,12 +366,18 @@ function chart(kind, labels, series){
   });
   if (series.length > 1){ var key = el('div', 'key'); series.forEach(function(s){ var k = el('span'), i = el('i'); i.style.background = s.color; add(k, i, document.createTextNode(s.name)); add(key, k); }); add(box, key); }
   tip.textContent = text(labels.length - 1);
-  return add(box, svg, tip, table([labels[0].length === 4 ? '年度' : '月份'].concat(series.map(function(s){ return s.name; })), labels.map(function(m, i){ return [pName(m)].concat(series.map(function(s){ return money(s.values[i]); })); })));
+  return add(box, svg, tip, table([labels[0].length === 4 ? '年度' : '月份'].concat(series.map(function(s){ return s.name; })), labels.map(function(m, i){ return [pName(m)].concat(series.map(function(s){ return money(s.values[i]); })); }), more));
 }
-function table(head, rows){
+/** more(i) 回傳點開第 i 列時要顯示的內容，沒有內容就回傳 null。 */
+function table(head, rows, more){
   var d = el('details'), t = el('table'), tr = el('tr');
   head.forEach(function(h){ add(tr, el('th', '', h)); }); add(t, tr);
-  rows.forEach(function(r){ var x = el('tr'); r.forEach(function(c){ add(x, el('td', 'num', c)); }); add(t, x); });
+  rows.forEach(function(r, i){
+    var x = el('tr'), body = more && more(i); r.forEach(function(c){ add(x, el('td', 'num', c)); }); add(t, x); if (!body) return;
+    var b = el('button', 'fold', r[0]), y = el('tr', 'sub'), cell = el('td'); b.type = 'button'; b.setAttribute('aria-expanded', false); x.firstChild.textContent = ''; add(x.firstChild, b); x.className = 'folds';
+    cell.colSpan = r.length; y.hidden = true; add(t, add(y, add(cell, body)));
+    x.onclick = function(){ y.hidden = !y.hidden; b.setAttribute('aria-expanded', !y.hidden); };
+  });
   return add(d, el('summary', '', '看數字'), t);
 }
 function bars(list, total){
@@ -433,7 +444,11 @@ function viewDash(v){
   var ms = []; for (var i = 11; i >= 0; i--) ms.push(addMonths(month, -i));
   var os = ms.map(ofMonth);
   if (os.some(function(x){ return x.records.length; })){
-    c = card('近一年收支'); add(c, chart('column', ms, (os.some(function(x){ return x.income; }) ? [{ name: '收入', color: 'var(--s1)', values: os.map(function(x){ return x.income; }) }] : []).concat([{ name: '支出', color: 'var(--s2)', values: os.map(function(x){ return x.expense; }) }]))); add(v, c);
+    c = card('近一年收支'); add(c, chart('column', ms, (os.some(function(x){ return x.income; }) ? [{ name: '收入', color: 'var(--s1)', values: os.map(function(x){ return x.income; }) }] : []).concat([{ name: '支出', color: 'var(--s2)', values: os.map(function(x){ return x.expense; }) }]), function(i){
+      var rs = os[i].records.filter(function(r){ return !r.income; }); if (!rs.length) return null;
+      var d = bars(groupBy(rs, function(r){ return r.group; }), os[i].expense);
+      return add(d, btn('看細項和紀錄', 'wide', function(){ stat = { what: '', kind: 'm', m: ms[i], y: ms[i].slice(0, 4), a: ms[i] + '-01', z: D.today, trend: '12' }; openStat(); }));
+    })); add(v, c);
   }
   c = card('每月 1 日淨資產');
   var hist = D.months.slice(-12);
