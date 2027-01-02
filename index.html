@@ -491,7 +491,13 @@ function viewDash(v){
   if (first){ var d = t.net - (first.assets - first.debts); add(s, el('span', '', '比月初 ' + (d > 0 ? '+' : '') + money(d))); }
   if (!D.locked){ add(c, s); add(v, c); monthlyCard(v); tripCard(v); }
   monthPicker(v, true);
-  var yr = month.slice(0, 4), span = whole ? yr + ' 年' : mName(month), o = whole ? ofYear(yr) : ofMonth(month); c = card(span + '收支'); var g = el('div', 'tiles');
+  var yr = month.slice(0, 4), span = whole ? yr + ' 年' : mName(month), o = whole ? ofYear(yr) : ofMonth(month);
+  c = card(span + '摘要'); var u = el('ul'), lines = whole ? yearReport(yr, o) : report(month); lines.forEach(function(l){ add(u, el('li', '', l)); });
+  add(c, u); var say = el('p', 'small'), copy = btn('複製摘要', '', function(){
+    var a = el('textarea'); a.value = span + '摘要\n' + lines.join('\n'); add(document.body, a); a.select();
+    say.textContent = document.execCommand('copy') ? '已複製。' : '無法複製，請長按文字選取。'; a.remove();
+  }); copy.style.margin = '12px 0 4px'; add(c, copy, say); add(v, c);
+  c = card(span + '收支'); var g = el('div', 'tiles');
   (o.income ? [[whole ? '收入' : '每月收入', money(o.income)], ['支出', money(o.expense)], ['支出佔收入', percent(o.expense, o.income)], [o.left < 0 ? '超支' : '結餘', money(Math.abs(o.left))]] : [['支出', money(o.expense)]]).concat(o.saving ? [['退休儲蓄', money(o.saving)]] : []).concat(whole && o.months.length ? [['平均每月支出', money(o.expense / o.months.length)]] : []).forEach(function(x){ var e = el('div', 'small', x[0]); add(e, el('b', 'num', x[1])); e.lastChild.style.color = 'var(--ink)'; add(g, e); });
   var set = btn(o.income ? '調整每月收入' : '設定每月收入', o.income ? '' : 'primary', openIncomes); set.style.marginTop = '12px';
   add(c, g, !o.income && el('p', 'small', !whole && incomeOf(month) ? '已退休，這個月沒有薪資收入。' : o.part ? '這一年有些月份沒有設定收入，所以不計算支出佔收入的比例。' : '設定每月收入後，就會算出支出佔收入的比例。'), set); add(v, c);
@@ -515,11 +521,6 @@ function viewDash(v){
     c = card('目標進度');
     goalsByDate().forEach(function(x){ add(c, goalMeter(x)); }); add(v, c);
   }
-  c = card(span + '摘要'); var u = el('ul'), lines = whole ? yearReport(yr, o) : report(month); lines.forEach(function(l){ add(u, el('li', '', l)); });
-  add(c, u); var say = el('p', 'small'), copy = btn('複製摘要', '', function(){
-    var a = el('textarea'); a.value = span + '摘要\n' + lines.join('\n'); add(document.body, a); a.select();
-    say.textContent = document.execCommand('copy') ? '已複製。' : '無法複製，請長按文字選取。'; a.remove();
-  }); copy.style.margin = '12px 0 4px'; add(c, copy, say); add(v, c);
 }
 function goalMeter(g){
   if (g.hide) return el('p', 'small', g.name + '，' + mName(g.month) + '：輸入密碼後顯示進度。');
