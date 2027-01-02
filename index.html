@@ -430,8 +430,6 @@ function viewDash(v){
   add(c, g, !o.income && el('p', 'small', '設定每月收入後，就會算出支出佔收入的比例。'), set); add(v, c);
   var spend = groupBy(o.records.filter(function(r){ return !r.income; }), function(r){ return r.group; });
   c = card(o.income ? '支出分類（佔收入）' : '支出分類（佔支出）'); add(c, spend.length ? bars(spend, o.income || o.expense) : el('p', 'small', '這個月還沒有支出紀錄。'), btn('支出統計', 'wide', openStat)); add(v, c);
-  var tagged = []; o.records.forEach(function(r){ if (!r.income) (r.tags || []).forEach(function(t){ tagged.push({ tag: t, amount: r.amount }); }); });
-  if (tagged.length){ c = card(o.income ? '標籤支出（佔收入）' : '標籤支出（佔支出）'); add(c, bars(groupBy(tagged, function(x){ return x.tag; }), o.income || o.expense)); add(v, c); }
   var ms = []; for (var i = 11; i >= 0; i--) ms.push(addMonths(month, -i));
   var os = ms.map(ofMonth);
   if (os.some(function(x){ return x.records.length; })){
