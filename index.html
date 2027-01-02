@@ -69,6 +69,8 @@ input,select{font:inherit;width:100%;height:48px;padding:0 12px;border:1px solid
 .big{font-size:22px}
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .pair>*{min-width:0}
+.stat h3{margin-top:20px}
+.stat .net{margin-top:12px}
 .when{grid-template-columns:8fr 5fr}
 /* iPhone 的日期欄會撐出格子，取消原生外觀後才會照欄寬 */
 input[type=date],input[type=month]{-webkit-appearance:none;appearance:none;display:block}
@@ -323,6 +325,8 @@ function scale(lo, hi){
   return t;
 }
 /** kind：line 或 column。series：[{name, color, values}] */
+/** kind：line（資產，刻度貼近數字）、trend（從 0 開始的折線）、column。labels 是月份 2027-01 或年度 2027。 */
+function pName(m){ return m.length === 4 ? m + ' 年' : mName(m); }
 function chart(kind, labels, series){
   var box = el('div'), W = 496, H = 200, L = 48, B = 24, T = 20, all = [];
   series.forEach(function(s){ all = all.concat(s.values); });
@@ -331,9 +335,10 @@ function chart(kind, labels, series){
   var y = function(v){ return T + (H - T - B) * (1 - (v - a) / (z - a)); }, band = (W - L) / labels.length, x = function(i){ return L + band * (i + 0.5); };
   var svg = S('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'group' });
   ticks.forEach(function(t){ add(svg, S('line', { x1: L, x2: W, y1: y(t), y2: y(t), stroke: 'var(--line)' }), S('text', { x: L - 6, y: y(t) + 4, 'text-anchor': 'end' }, short(t))); });
-  labels.forEach(function(m, i){ add(svg, S('text', { x: x(i), y: H - 6, 'text-anchor': 'middle' }, Number(m.slice(5)) + '月')); });
+  var step = Math.ceil(labels.length / 12);
+  labels.forEach(function(m, i){ if ((labels.length - 1 - i) % step === 0) add(svg, S('text', { x: x(i), y: H - 6, 'text-anchor': 'middle' }, m.length === 4 ? m : step > 1 ? m.slice(2, 4) + '/' + Number(m.slice(5)) : Number(m.slice(5)) + '月')); });
   series.forEach(function(s, k){
-    if (kind === 'line'){
+    if (kind !== 'column'){
       add(svg, S('polyline', { points: s.values.map(function(v, i){ return x(i) + ',' + y(v); }).join(' '), fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
       var n = s.values.length - 1;
       add(svg, S('circle', { cx: x(n), cy: y(s.values[n]), r: 5, fill: s.color, stroke: 'var(--card)', 'stroke-width': 2 }), S('text', { x: x(n), y: y(s.values[n]) - 10, 'text-anchor': n ? 'end' : 'middle', style: 'fill:var(--ink);font-weight:600' }, short(s.values[n])));
@@ -341,14 +346,14 @@ function chart(kind, labels, series){
       var w = Math.min(20, band * 0.34);
       s.values.forEach(function(v, i){
         if (!v) return;
-        var left = x(i) + (k ? 1 : -1 - w), top = y(v), h = y(0) - top, r = Math.min(4, h);
+        var left = x(i) + (series.length < 2 ? -w / 2 : k ? 1 : -1 - w), top = y(v), h = y(0) - top, r = Math.min(4, h);
         add(svg, S('path', { d: 'M' + left + ',' + y(0) + 'v' + -(h - r) + 'q0,' + -r + ' ' + r + ',' + -r + 'h' + (w - 2 * r) + 'q' + r + ',0 ' + r + ',' + r + 'v' + (h - r) + 'z', fill: s.color }));
       });
     }
   });
   var tip = el('div', 'tip', ''), cross = S('line', { y1: T, y2: H - B, stroke: 'var(--sub)', visibility: 'hidden' });
   add(svg, cross);
-  var text = function(i){ return mName(labels[i]) + '：' + series.map(function(s){ return s.name + ' ' + money(s.values[i]); }).join('，'); };
+  var text = function(i){ return pName(labels[i]) + '：' + series.map(function(s){ return s.name + ' ' + money(s.values[i]); }).join('，'); };
   labels.forEach(function(m, i){
     var h = S('rect', { 'class': 'hit', x: L + band * i, y: 0, width: band, height: H, tabindex: 0, role: 'img', 'aria-label': text(i) });
     h.onpointerenter = h.onfocus = h.onclick = function(){ tip.textContent = text(i); cross.setAttribute('x1', x(i)); cross.setAttribute('x2', x(i)); cross.setAttribute('visibility', 'visible'); };
@@ -356,7 +361,7 @@ function chart(kind, labels, series){
   });
   if (series.length > 1){ var key = el('div', 'key'); series.forEach(function(s){ var k = el('span'), i = el('i'); i.style.background = s.color; add(k, i, document.createTextNode(s.name)); add(key, k); }); add(box, key); }
   tip.textContent = text(labels.length - 1);
-  return add(box, svg, tip, table(['月份'].concat(series.map(function(s){ return s.name; })), labels.map(function(m, i){ return [mName(m)].concat(series.map(function(s){ return money(s.values[i]); })); })));
+  return add(box, svg, tip, table([labels[0].length === 4 ? '年度' : '月份'].concat(series.map(function(s){ return s.name; })), labels.map(function(m, i){ return [pName(m)].concat(series.map(function(s){ return money(s.values[i]); })); })));
 }
 function table(head, rows){
   var d = el('details'), t = el('table'), tr = el('tr');
@@ -365,7 +370,7 @@ function table(head, rows){
   return add(d, el('summary', '', '看數字'), t);
 }
 function bars(list, total){
-  var box = el('div'), max = list.length ? list[0][1] : 1;
+  var box = el('div'), max = Math.max.apply(null, list.map(function(p){ return p[1]; }).concat(1));
   list.forEach(function(p){
     var b = el('div', 'bar'), s = el('span'), i = el('i');
     add(s, el('span', '', p[0]), el('span', 'num', money(p[1]) + '（' + Math.round(p[1] / total * 100) + '%）'));
@@ -424,7 +429,7 @@ function viewDash(v){
   var set = btn(o.income ? '調整每月收入' : '設定每月收入', o.income ? '' : 'primary', openIncomes); set.style.marginTop = '12px';
   add(c, g, !o.income && el('p', 'small', '設定每月收入後，就會算出支出佔收入的比例。'), set); add(v, c);
   var spend = groupBy(o.records.filter(function(r){ return !r.income; }), function(r){ return r.group; });
-  c = card(o.income ? '支出分類（佔收入）' : '支出分類（佔支出）'); add(c, spend.length ? bars(spend, o.income || o.expense) : el('p', 'small', '這個月還沒有支出紀錄。')); add(v, c);
+  c = card(o.income ? '支出分類（佔收入）' : '支出分類（佔支出）'); add(c, spend.length ? bars(spend, o.income || o.expense) : el('p', 'small', '這個月還沒有支出紀錄。'), btn('支出統計', 'wide', openStat)); add(v, c);
   var tagged = []; o.records.forEach(function(r){ if (!r.income) (r.tags || []).forEach(function(t){ tagged.push({ tag: t, amount: r.amount }); }); });
   if (tagged.length){ c = card(o.income ? '標籤支出（佔收入）' : '標籤支出（佔支出）'); add(c, bars(groupBy(tagged, function(x){ return x.tag; }), o.income || o.expense)); add(v, c); }
   var ms = []; for (var i = 5; i >= 0; i--) ms.push(addMonths(month, -i));
@@ -838,6 +843,82 @@ function openFixed(f){
     var a = needNum(amount.input.value, '請輸入金額。'), c = cat.input.value.split('\n');
     return ['saveFixed', f ? f.id : '', { group: c[0], cat: c[1], amount: need(a, '請輸入金額。'), owner: who.input.value, note: memo.input.value, tags: tags.value(), day: Number(day.input.value), start: need(begin.input.value, '請選擇開始年月。'), end: till.input.value ? need(end.input.value, '請選擇結束年月。') : '' }];
   }, del: f && { name: f.note || f.cat, req: ['deleteFixed', f.id], undo: ['deleteFixed', f.id, true] } });
+}
+/** 支出統計：某一項在某個月份、年度或自訂期間的總額。選過的條件會記到關閉 APP 為止。 */
+var stat = null;
+function openStat(){
+  var b = el('div'), out = el('div'), today = D.today, now = today.slice(0, 7), spend = D.records.filter(function(r){ return !r.income; });
+  var first = spend.reduce(function(a, r){ return r.date < a ? r.date : a; }, today), groups = {}, whats = [['', '全部支出']], ms = [], ys = [], i;
+  rank(D).filter(function(c){ return c[0] === '支出'; }).map(function(c){ return [c[1], c[2]]; }).concat(spend.map(function(r){ return [r.group, r.cat]; })).forEach(function(c){ var g = groups[c[0]] = groups[c[0]] || []; if (g.indexOf(c[1]) < 0) g.push(c[1]); });
+  Object.keys(groups).forEach(function(g){
+    if (groups[g].length > 1) whats.push(['g\n' + g, g + '（全部）']);
+    groups[g].forEach(function(c){ whats.push(['c\n' + g + '\n' + c, g + '／' + c]); });
+  });
+  var tags = rankTags(''); spend.forEach(function(r){ (r.tags || []).forEach(function(t){ if (tags.indexOf(t) < 0) tags.push(t); }); });
+  tags.forEach(function(t){ whats.push(['t\n' + t, '標籤：' + t]); });
+  for (i = 0; i <= diffMonths(first.slice(0, 7), now); i++) ms.push([addMonths(now, -i), mName(addMonths(now, -i))]);
+  for (i = Number(today.slice(0, 4)); i >= Number(first.slice(0, 4)); i--) ys.push([String(i), i + ' 年']);
+  var o = stat || { what: '', kind: 'm', m: month, y: today.slice(0, 4), a: first, z: today, trend: '12' };
+  function pickFrom(list, v){ return list.some(function(x){ return x[0] === v; }) ? v : list[0][0]; }
+  var what = field('項目', select(whats, pickFrom(whats, o.what)), 'sWhat'), kind = field('期間', select([['m', '月份'], ['y', '年度'], ['d', '自訂期間']], o.kind), 'sKind');
+  var m = field('月份', select(ms, pickFrom(ms, o.m)), 'sMonth'), y = field('年度', select(ys, pickFrom(ys, o.y)), 'sYear'), from = field('開始日期', input(o.a, '', { type: 'date', max: today }), 'sFrom'), to = field('結束日期', input(o.z, '', { type: 'date', max: today }), 'sTo');
+  var vs = field('和哪個期間比較', select([]), 'sVs'), trend = field('趨勢圖', select([['12', '月份：近 12 個月'], ['24', '月份：近 24 個月'], ['all', '月份：全部'], ['y', '年度']], o.trend), 'sTrend'), graph = el('div');
+  /** 預設和前一個月或前一年比。 */
+  function fillVs(){
+    var k = kind.input.value, p = k === 'm' ? m.input.value : y.input.value, prev = k === 'm' ? addMonths(p, -1) : String(p - 1), ago = k === 'm' && addMonths(p, -12), s = vs.input; s.textContent = '';
+    [['', '不比較']].concat((k === 'm' ? ms : ys).filter(function(x){ return x[0] !== p; }).map(function(x){ return [x[0], x[1] + (x[0] === prev ? k === 'm' ? '（上個月）' : '（前一年）' : x[0] === ago ? '（去年同月）' : '')]; })).forEach(function(x){ var e = el('option', '', x[1]); e.value = x[0]; add(s, e); });
+    s.value = prev; if (s.value !== prev) s.value = '';
+  }
+  function compare(w, p, q){
+    var yr = p.length === 4, cut = p === today.slice(0, p.length) || q === today.slice(0, q.length) ? today.slice(p.length + 1) : '';
+    var list = function(t){ return spend.filter(function(r){ return hit(r, w) && r.date.slice(0, t.length) === t && (!cut || r.date.slice(t.length + 1) <= cut); }); };
+    var A = list(p), B = list(q), tA = sum(A, function(r){ return r.amount; }), tB = sum(B, function(r){ return r.amount; }), d = tA - tB;
+    add(out, el('h3', '', '比較'));
+    if (cut) add(out, el('p', 'small', yr ? '今年還沒結束，兩年都只算到 ' + Number(cut.slice(0, 2)) + ' 月 ' + Number(cut.slice(3)) + ' 日。' : '這個月還沒結束，兩個月都只算到 ' + Number(cut) + ' 日。'));
+    lines(out, [[pName(p), money(tA)], [pName(q), money(tB)], [d < 0 ? '減少' : d ? '增加' : '差額', money(Math.abs(d)) + (d && tB ? '（' + percent(Math.abs(d), tB) + '）' : '')]]);
+    if (yr && first.slice(5, 7) > '01' && [p, q].indexOf(first.slice(0, 4)) >= 0) add(out, el('p', 'small', first.slice(0, 4) + ' 年從 ' + Number(first.slice(5, 7)) + ' 月才開始記帳，不是一整年。'));
+    if (w[0] === 'c') return;
+    var by = {}, name = function(r){ return w[0] === 'g' ? r.cat : r.group + '／' + r.cat; };
+    A.forEach(function(r){ by[name(r)] = (by[name(r)] || 0) + r.amount; }); B.forEach(function(r){ by[name(r)] = (by[name(r)] || 0) - r.amount; });
+    var top = Object.keys(by).filter(function(x){ return by[x]; }).sort(function(x, z){ return Math.abs(by[z]) - Math.abs(by[x]); }).slice(0, 5);
+    if (top.length){ add(out, el('h3', '', '差異最大的項目')); lines(out, top.map(function(x){ return [x, (by[x] > 0 ? '增加 ' : '減少 ') + money(Math.abs(by[x]))]; })); }
+  }
+  /** 月份圖畫到所選期間的最後一個月，年度圖畫全部年度。 */
+  function drawTrend(end){
+    var w = what.input.value.split('\n'), k = trend.input.value, size = k === 'y' ? 4 : 7, by = {}, ls = [], f = first.slice(0, 7), i; stat.trend = k; graph.textContent = '';
+    if (k === 'y') ls = ys.map(function(x){ return x[0]; }).reverse();
+    else for (i = Math.min(diffMonths(f, end), k === 'all' ? 1e4 : k - 1); i >= 0; i--) ls.push(addMonths(end, -i));
+    spend.forEach(function(r){ if (hit(r, w)){ var t = r.date.slice(0, size); by[t] = (by[t] || 0) + r.amount; } });
+    var vals = ls.map(function(x){ return by[x] || 0; });
+    add(graph, ls.length < 2 || !vals.some(Boolean) ? el('p', 'small', '資料還不夠畫出趨勢。') : chart(k === 'y' ? 'column' : 'trend', ls, [{ name: what.input.selectedOptions[0].textContent, color: 'var(--s2)', values: vals }]));
+  }
+  var endMonth;
+  function hit(r, w){ return !w[0] || (w[0] === 't' ? (r.tags || []).indexOf(w[1]) >= 0 : r.group === w[1] && (w[0] === 'g' || r.cat === w[2])); }
+  function draw(){
+    var k = kind.input.value, w = what.input.value.split('\n'), a, z;
+    stat = { what: what.input.value, kind: k, m: m.input.value, y: y.input.value, a: from.input.value, z: to.input.value, trend: trend.input.value };
+    vs.hidden = k === 'd'; m.hidden = k !== 'm'; y.hidden = k !== 'y'; from.hidden = to.hidden = k !== 'd'; out.textContent = '';
+    if (k === 'd'){ a = stat.a; z = stat.z; if (!a || !z || a > z) return add(out, el('p', 'err', !a || !z ? '請選擇開始和結束日期。' : '結束日期不能早於開始日期。')); }
+    else { a = k === 'm' ? stat.m + '-01' : stat.y + '-01-01'; z = k === 'm' ? stat.m + '-31' : stat.y + '-12-31'; }
+    var all = spend.filter(function(r){ return r.date >= a && r.date <= z; }), rs = all.filter(function(r){ return hit(r, w); }), total = sum(rs, function(r){ return r.amount; }), whole = sum(all, function(r){ return r.amount; });
+    add(out, el('div', 'net num', money(total)));
+    // 還沒到的月份和開始記帳以前的月份，不算進平均
+    var s = (a > first ? a : first).slice(0, 7), e = (z < today ? z : today).slice(0, 7), n = diffMonths(s, e) + 1;
+    if (!rs.length) add(out, el('p', 'small', '這段期間沒有這一項支出。'));
+    else lines(out, [['筆數', rs.length.toLocaleString() + ' 筆'], ['平均每筆', money(total / rs.length)]].concat(n > 1 ? [['平均每月（' + n + ' 個月）', money(total / n)]] : [], w[0] ? [['佔全部支出', percent(total, whole)]] : []));
+    if (k !== 'd' && vs.input.value) compare(w, k === 'm' ? stat.m : stat.y, vs.input.value);
+    add(out, trend, graph); endMonth = e; drawTrend(e);
+    if (!rs.length) return;
+    if (w[0] !== 'c'){ add(out, el('h3', '', '項目分布'), bars(groupBy(rs, function(r){ return w[0] === 'g' ? r.cat : r.group + '／' + r.cat; }).slice(0, 10), total)); }
+    var box = el('div', 'card list'), list = rs.slice().sort(function(p, q){ return p.date < q.date ? 1 : p.date > q.date ? -1 : 0; });
+    list.slice(0, 30).forEach(function(r){ add(box, row(r.cat, [r.date.replace(/-/g, '/'), r.owner].concat((r.tags || []).map(function(t){ return '#' + t; }), r.note).filter(Boolean).join('・'), money(r.amount), false, function(){ $('dlg').close(); openRecord(r); })); });
+    add(out, el('h3', '', list.length > 30 ? '最近 30 筆' : '紀錄'), box);
+  }
+  [what, vs, from, to].forEach(function(f){ f.input.onchange = draw; });
+  [kind, m, y].forEach(function(f){ f.input.onchange = function(){ fillVs(); draw(); }; });
+  trend.input.onchange = function(){ drawTrend(endMonth); };
+  add(b, what, kind, m, y, from, to, vs, out); out.className = 'stat'; fillVs(); draw();
+  open({ title: '支出統計', body: b });
 }
 /** 每月收入設定：可分段，從開始年月起適用，直到下一筆設定。 */
 function openIncomes(){
