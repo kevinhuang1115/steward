@@ -191,10 +191,10 @@ function retireAt(){
   (D.goals || []).forEach(function(g){ if (g.type === '退休') ['husband', 'wife'].forEach(function(k){ if (g[k] && (!t[k] || g[k] < t[k])) t[k] = g[k]; }); });
   return t;
 }
-/** 生活支出，不含退休儲蓄（保單保費）。 */
-var SAVING = '退休儲蓄';
-function spent(r){ return !r.income && r.group !== SAVING; }
-function savedIn(rs){ return sum(rs, function(r){ return !r.income && r.group === SAVING ? r.amount : 0; }); }
+/** 生活支出，不含退休保單的保費。「退休保費」和一般「保費」放在同一大類，但算退休儲蓄。 */
+var SAVING = '退休保費';
+function spent(r){ return !r.income && r.cat !== SAVING; }
+function savedIn(rs){ return sum(rs, function(r){ return !r.income && r.cat === SAVING ? r.amount : 0; }); }
 function incomeSum(x){ return x ? x.husband + x.wife + x.other : 0; }
 /** 目前的收入設定，減去最近 6 個已結束月份的平均支出。沒有收入設定或完整月份時回傳 null。 */
 function average(){
@@ -611,7 +611,12 @@ function openTripRow(x){
 /** 依最近一年的使用次數排列。 */
 function rank(d){
   var count = {}, from = addMonths(d.today.slice(0, 7), -12); d.records.forEach(function(r){ if (r.date < from) return; var k = r.group + '/' + r.cat; count[k] = (count[k] || 0) + 1; });
-  return d.cats.map(function(x, i){ return [x, (count[x[1] + '/' + x[2]] || 0) * 1000 - i]; }).sort(function(a, b){ return b[1] - a[1]; }).map(function(x){ return x[0]; });
+  var cats = d.cats.filter(function(x){ return x[2] !== SAVING; }), own = d.cats.filter(function(x){ return x[2] === SAVING; })[0], at;
+  cats = cats.map(function(x, i){ return [x, (count[x[1] + '/' + x[2]] || 0) * 1000 - i]; }).sort(function(a, b){ return b[1] - a[1]; }).map(function(x){ return x[0]; });
+  // 一直放在「保費」後面，試算表裡還沒有這一項時也顯示
+  cats.forEach(function(x, i){ if (x[0] === '支出' && x[2] === '保費') at = i; });
+  cats.splice(at === undefined ? cats.length : at + 1, 0, own || ['支出', at === undefined ? '保險稅金' : cats[at][1], SAVING]);
+  return cats;
 }
 function viewMoney(v){
   var c = card(), ranked = rank(D).filter(function(x){ return x[0] === '支出'; });
@@ -619,7 +624,7 @@ function viewMoney(v){
   function pickRow(list){ var g = el('div', 'picks'); list.forEach(function(x){ var b = btn(x[2], '', function(){ if (draft.all){ draft.all = false; render(); } openPad(x); }); b.title = x[1]; add(g, b); }); add(picks, g); }
   // 展開時依大類分組，常用的大類和項目排前面
   if (draft.all){ ranked.forEach(function(x){ if (groups.indexOf(x[1]) < 0) groups.push(x[1]); }); groups.forEach(function(g){ add(picks, el('h3', 'group', g)); pickRow(ranked.filter(function(x){ return x[1] === g; })); }); }
-  else pickRow(ranked.slice(0, 3));
+  else pickRow(ranked.filter(function(x){ return x[2] !== SAVING; }).slice(0, 3));
   var p = el('div', 'trio');
   if (ranked.length > 3) add(p, btn(draft.all ? '收起' : '其他項目', '', function(){ draft.all = !draft.all; render(); }));
   add(c, picks, add(p, btn('增修項目', '', openCats), btn('增修標籤', '', openTags), btn('每月固定支出', '', openFixedList))); add(v, c);
@@ -795,7 +800,7 @@ function viewGoals(v){
       if (g.plan.length){
         add(c, el('h3', '', '用來退休的保單'));
         g.plan.forEach(function(y){ lines(c, [[y.item.owner + '・' + y.item.name, money(y.value)]]); add(c, el('p', 'small', policyText(y.item))); });
-        if (av && !av.saving && g.plan.some(function(y){ return y.pay; })) add(c, el('p', 'small', '保費請記在「退休儲蓄／保單保費」，或設成每月固定支出，結餘才會正確。'));
+        if (av && !av.saving && g.plan.some(function(y){ return y.pay; })) add(c, el('p', 'small', '這些保單的保費請記在「退休保費」，或設成每月固定支出，結餘才會正確。'));
       } else add(c, el('p', 'small', '還沒有選保單。先在資產頁新增保單，再按「編輯目標」勾選。'), !D.locked && btn('＋ 新增保單', '', function(){ openItem(null, '保單'); }));
       var rates = [0, 2, 4, 6]; if (rates.indexOf(g.rate) < 0) rates = rates.concat(g.rate).sort(function(a, b){ return a - b; });
       var t = table(['每年報酬率', '準備到', '每月再存'], rates.map(function(r){ var y = calc(Object.assign({}, g, { rate: r }), now); return [r + '%' + (r === g.rate ? '（目前）' : ''), y.fund ? Math.min(100, Math.floor(y.have / y.fund * 100)) + '%' : '100%', money(y.monthly)]; }));
@@ -881,7 +886,7 @@ function openItem(x, preset){
   var cat = field('類別', select([]), 'cat'), other = field('自訂類別', input('', '', { maxLength: 20 }), 'other');
   var pol = x && x.policy || { paid: '', premium: '', times: 12, end: '' }, paid = field('', input(pol.paid, 'decimal'), 'pPaid'), prem = field('', input(pol.premium, 'decimal', { placeholder: '不用再繳填 0' }), 'pPrem');
   var times = field('多久繳一次', select(TIMES, String(pol.times)), 'pTimes'), end = field('保費繳到哪一個月（空白＝繳到退休）', input(pol.end, '', { type: 'month' }), 'pEnd');
-  var policy = add(el('div'), paid, add(el('div', 'pair'), prem, times), end, el('p', 'small', '價值請填現在解約可以領回的金額，才不會高估。保費記帳時選「退休儲蓄／保單保費」，就不會算進生活支出。'));
+  var policy = add(el('div'), paid, add(el('div', 'pair'), prem, times), end, el('p', 'small', '價值請填現在解約可以領回的金額，才不會高估。退休保單的保費，記帳時選「退休保費」（在「保費」旁邊），就不會算進生活支出。'));
   function policyOn(){ return cat.input.value === '保單' && kind.input.value === '資產' && (mode.input.value === 'manual' || mode.input.value === 'fx'); }
   function fillCats(sel){
     var debt = kind.input.value === '負債', list = CATS[kind.input.value].slice(), s = cat.input;
@@ -989,7 +994,7 @@ var stat = null;
 function openStat(){
   var b = el('div'), out = el('div'), today = D.today, now = today.slice(0, 7), spend = D.records.filter(spent);
   var first = spend.reduce(function(a, r){ return r.date < a ? r.date : a; }, today), groups = {}, whats = [['', '全部支出']], ms = [], ys = [], i;
-  rank(D).filter(function(c){ return c[0] === '支出' && c[1] !== SAVING; }).map(function(c){ return [c[1], c[2]]; }).concat(spend.map(function(r){ return [r.group, r.cat]; })).forEach(function(c){ var g = groups[c[0]] = groups[c[0]] || []; if (g.indexOf(c[1]) < 0) g.push(c[1]); });
+  rank(D).filter(function(c){ return c[0] === '支出' && c[2] !== SAVING; }).map(function(c){ return [c[1], c[2]]; }).concat(spend.map(function(r){ return [r.group, r.cat]; })).forEach(function(c){ var g = groups[c[0]] = groups[c[0]] || []; if (g.indexOf(c[1]) < 0) g.push(c[1]); });
   Object.keys(groups).forEach(function(g){
     if (groups[g].length > 1) whats.push(['g\n' + g, g + '（全部）']);
     groups[g].forEach(function(c){ whats.push(['c\n' + g + '\n' + c, g + '／' + c]); });
