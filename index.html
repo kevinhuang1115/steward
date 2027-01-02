@@ -43,12 +43,12 @@ button:disabled{opacity:.55}
 .ym select{background:var(--card);font-weight:600;padding:0 16px}
 .picks{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:8px}
 .picks button{min-height:60px;padding:0 4px;font-size:17px;font-weight:600}
-.group~.picks button{min-height:30px;height:30px;line-height:1;border-radius:8px}
-.group{margin:12px 0 6px;font-size:15px;color:var(--sub)}
-.group:first-child{margin-top:0}
+.picks+.wide{margin-bottom:0}
+.inside{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+.inside h3{margin:0}
+.duo{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
+.duo button{padding:0 4px;min-height:48px}
 .only button{width:100%}
-.trio{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.trio button{padding:0 4px}
 .tags{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
 .tags button{padding:0 12px;border-radius:22px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tags button[aria-pressed=true]{background:var(--main);color:var(--on);border-color:var(--main);font-weight:600}
@@ -156,7 +156,8 @@ li{margin:4px 0}
 <script>
 var LIFF_ID = '2013514754-OZ7I3VAZ', API = 'https://script.google.com/macros/s/AKfycbxiw5RMIeOv_TgPgQltED6pOv5nSD9jlTbDvqrF-NX9mhKVLD9o2N-qbIPv5XTazuF0uQ/exec';
 var token = '', go = '',  D = null, page = 'dash', owner = '全部', month = '', whole = false, dlg = null;
-var draft = { all: false }, pick = '';
+/** 記帳頁：group 是點開的大類，more 是列出全部大類，detail 是展開統計與明細。 */
+var draft = { group: '', more: false, detail: false }, pick = '';
 var CATS = { '資產': ['銀行存款','現金','台股','美股','ETF','基金','保單','不動產','退休金'], '負債': ['房貸','信用卡','信貸','車貸'] };
 var OTHER = '其他（自行輸入）';
 var MODES = { manual: '直接輸入金額', stock: '股票、ETF（自動更新股價）', fund: '基金（國內基金自動更新淨值）', fx: '外幣存款、外幣保單（自動換算匯率）' };
@@ -334,7 +335,7 @@ var ready = Promise.resolve(), early = null;
 function enter(t, d){
   var shown = D && D.partial;
   token = t; D = d; seen = Date.now();
-  try { localStorage.setItem('steward-cats', JSON.stringify({ role: D.user.role, cats: rank(D), tags: rankTags('') })); } catch (e){ /* 不能儲存時就等載入 */ }
+  try { localStorage.setItem('steward-cats', JSON.stringify({ role: D.user.role, cats: rank(D), groups: rankGroups(D), tags: rankTags('') })); } catch (e){ /* 不能儲存時就等載入 */ }
   if (shown){ remember(); note(''); render(); } else start();
   if (ready.go) ready.go();
 }
@@ -343,7 +344,7 @@ function begin(){
   try { c = JSON.parse(localStorage.getItem('steward-cats')); } catch (e){ /* 沒有就等載入 */ }
   if (c && go === 'money' && liff.isInClient()){
     var go1, stop; ready = new Promise(function(a, b){ go1 = a; stop = b; }); ready.go = go1; ready.stop = function(){ stop(Error('請重新登入後再記一次。')); }; ready.catch(function(){});
-    token = x.t; D = { partial: true, today: new Date(Date.now() + 288e5).toISOString().slice(0, 10), user: { role: c.role }, cats: c.cats, tags: c.tags, records: [], items: [], months: [], goals: [], locked: true, pinSet: true };
+    token = x.t; D = { partial: true, today: new Date(Date.now() + 288e5).toISOString().slice(0, 10), user: { role: c.role }, cats: c.cats, groups: c.groups, tags: c.tags, records: [], items: [], months: [], goals: [], locked: true, pinSet: true };
     start();
   }
   (early || getEarly(x)).then(function(r){ enter(x.t, r); }, function(e){ if (e.message.indexOf('LOGIN_REQUIRED') >= 0) signIn(); else showLogin(e.message); });
@@ -468,7 +469,7 @@ function render(){
   $('title').textContent = page === 'dash' ? '好管家' : PAGES[page];
   var n = $('nav').firstChild; n.textContent = '';
   Object.keys(PAGES).forEach(function(p){
-    var b = btn(PAGES[p], '', function(){ page = p; changing = false; note(''); render(); scrollTo(0, 0); });
+    var b = btn(PAGES[p], '', function(){ page = p; changing = false; draft.group = ''; draft.more = false; note(''); render(); scrollTo(0, 0); });
     if (p === page) b.setAttribute('aria-current', 'page');
     add(n, b);
   });
@@ -636,16 +637,36 @@ function rank(d){
   cats.splice(at === undefined ? cats.length : at + 1, 0, own || ['支出', INVEST, SAVING]);
   return cats;
 }
+/** 大類依最近一年的次數排列，「其他」固定最後，才不會和「其他」按鈕混淆。紀錄還沒載入時，用上次存下的順序。 */
+function rankGroups(d){
+  var all = [], count = {}, from = addMonths(d.today.slice(0, 7), -12);
+  rank(d).forEach(function(x){ if (x[0] === '支出' && all.indexOf(x[1]) < 0) all.push(x[1]); });
+  if (d.partial) return (d.groups || []).filter(function(k){ return all.indexOf(k) >= 0; }).concat(all.filter(function(k){ return (d.groups || []).indexOf(k) < 0; }));
+  d.records.forEach(function(r){ if (!r.income && r.date >= from) count[r.group] = (count[r.group] || 0) + 1; });
+  return all.map(function(k, i){ return [k, k === '其他' ? -1e9 : (count[k] || 0) * 1000 - i]; }).sort(function(a, b){ return b[1] - a[1]; }).map(function(x){ return x[0]; });
+}
+/** 項目、標籤和每月固定支出的增修都從這裡進去。 */
+function openEdit(){
+  var b = el('div');
+  [['支出項目', openCats], ['標籤', openTags], ['每月固定支出', openFixedList]].forEach(function(x){ add(b, btn(x[0], 'wide', function(){ $('dlg').close(); x[1](); })); });
+  open({ title: '項目增修', body: b });
+}
 function viewMoney(v){
   var c = card(), ranked = rank(D).filter(function(x){ return x[0] === '支出'; });
-  var picks = el('div'), groups = [];
-  function pickRow(list){ var g = el('div', 'picks'); list.forEach(function(x){ var b = btn(x[2], '', function(){ if (draft.all){ draft.all = false; render(); } openPad(x); }); b.title = x[1]; add(g, b); }); add(picks, g); }
-  // 展開時依大類分組，常用的大類和項目排前面
-  if (draft.all){ ranked.forEach(function(x){ if (groups.indexOf(x[1]) < 0) groups.push(x[1]); }); groups.forEach(function(g){ add(picks, el('h3', 'group', g)); pickRow(ranked.filter(function(x){ return x[1] === g; })); }); }
-  else pickRow(ranked.filter(function(x){ return x[2] !== SAVING; }).slice(0, 3));
-  var p = el('div', 'trio');
-  if (ranked.length > 3) add(p, btn(draft.all ? '收起' : '其他項目', '', function(){ draft.all = !draft.all; render(); }));
-  add(c, picks, add(p, btn('增修項目', '', openCats), btn('增修標籤', '', openTags), btn('每月固定支出', '', openFixedList))); add(v, c);
+  var groups = rankGroups(D), inside = ranked.filter(function(x){ return x[1] === draft.group; }), g = el('div', 'picks');
+  function go(x){ draft.group = ''; draft.more = false; render(); openPad(x); }
+  if (inside.length){
+    add(c, add(el('div', 'inside'), el('h3', '', draft.group), btn('返回', '', function(){ draft.group = ''; render(); })));
+    inside.forEach(function(x){ add(g, btn(x[2], '', function(){ go(x); })); });
+  } else (draft.more ? groups : groups.slice(0, 6)).forEach(function(k){
+    // 只有一個細項的大類，直接輸入金額
+    var its = ranked.filter(function(x){ return x[1] === k; });
+    add(g, btn(k, '', function(){ if (its.length === 1) return go(its[0]); draft.group = k; render(); }));
+  });
+  add(c, g); if (!inside.length && groups.length > 6) add(c, btn(draft.more ? '收起' : '其他', 'wide', function(){ draft.more = !draft.more; render(); }));
+  var detail = btn('統計與明細 ' + (draft.detail ? '▴' : '▾'), '', function(){ draft.detail = !draft.detail; render(); }); detail.setAttribute('aria-expanded', draft.detail);
+  add(v, c, add(el('div', 'duo'), detail, btn('項目增修', '', openEdit)));
+  if (!draft.detail) return;
   if (D.partial) return add(v, el('p', 'small', '正在載入紀錄'));
   monthPicker(v);
   var o = ofMonth(month), h = el('h2'); add(h, el('span', '', '支出 ' + money(o.expense)), o.income && el('span', '', '佔收入 ' + percent(o.expense, o.income))); h.style.marginTop = '0'; add(v, h);
