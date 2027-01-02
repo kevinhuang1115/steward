@@ -386,6 +386,13 @@ function table(head, rows, more){
   });
   return add(d, el('summary', '', '看數字'), t);
 }
+/** 金額最高的 5 項，點「更多」顯示其他項目。 */
+function topBars(list, total){
+  var box = bars(list, total), rest = [].slice.call(box.children, 5); if (!rest.length) return box;
+  var b = btn('', 'wide', function(){ fold(!rest[0].hidden); });
+  function fold(h){ rest.forEach(function(x){ x.hidden = h; }); b.textContent = h ? '更多（' + rest.length + ' 項）' : '收起'; b.setAttribute('aria-expanded', !h); }
+  fold(true); return add(box, b);
+}
 function bars(list, total){
   var box = el('div'), max = Math.max.apply(null, list.map(function(p){ return p[1]; }).concat(1));
   list.forEach(function(p){
@@ -446,7 +453,7 @@ function viewDash(v){
   var set = btn(o.income ? '調整每月收入' : '設定每月收入', o.income ? '' : 'primary', openIncomes); set.style.marginTop = '12px';
   add(c, g, !o.income && el('p', 'small', '設定每月收入後，就會算出支出佔收入的比例。'), set); add(v, c);
   var spend = groupBy(o.records.filter(function(r){ return !r.income; }), function(r){ return r.group; });
-  c = card(o.income ? '支出分類（佔收入）' : '支出分類（佔支出）'); add(c, spend.length ? bars(spend, o.income || o.expense) : el('p', 'small', '這個月還沒有支出紀錄。'), btn('支出統計', 'wide', openStat)); add(v, c);
+  c = card(o.income ? '支出分類（佔收入）' : '支出分類（佔支出）'); add(c, spend.length ? topBars(spend, o.income || o.expense) : el('p', 'small', '這個月還沒有支出紀錄。'), btn('支出統計', 'wide', openStat)); add(v, c);
   var ms = []; for (var i = 11; i >= 0; i--) ms.push(addMonths(month, -i));
   var os = ms.map(ofMonth);
   if (os.some(function(x){ return x.records.length; })){
