@@ -927,10 +927,90 @@ function viewAssets(v){
   if (D.pinSet){ var k = el('div', 'pair'); k.style.marginTop = '24px'; add(v, add(k, btn('更換密碼', '', function(){ changing = true; note(''); render(); scrollTo(0, 0); }), btn('立即鎖上', '', lockNow))); }
 }
 
+/**
+ * 現在和退休時的資產。逐月推算存款：收入設定 − 平均生活支出 − 每月投入 − 保費，退休前領的年金和生存金加回來。
+ * 投資依 rate 成長，每月投入加進共同投資；有給付表的保單用當時的解約金。
+ * who 是夫或妻時只算那個人的部分：共同的項目各算一半，每月投入算在投入的人，所以兩人相加等於合計。
+ */
+function outlook(g, rate, who){
+  var now = mi(D.today.slice(0, 7)), n = Math.max(0, mi(g.month) - now), r = Math.pow(1 + rate / 100, 1 / 12) - 1, av = average(), putH = who === '妻' ? 0 : g.putH || 0, putW = who === '夫' ? 0 : g.putW || 0, solo = who === '夫' ? 0 : g.soloW || 0, last = g.stopH ? Math.min(n, Math.max(0, mi(g.stopH) - now + 1)) : n, cash = 0, own = 0, mine = 0, plan = 0, rest = 0, debt = 0, due = [], short = '', i, t;
+  function grow(v, k){ return v * Math.pow(1 + r, k); }
+  function after(v, pay, k){ return grow(v, n) + pay * (r ? (Math.pow(1 + r, k) - 1) / r : k) * Math.pow(1 + r, n - k); }
+  function part(o){ return !who || o === who ? 1 : o === '夫' || o === '妻' ? 0 : 0.5; }
+  for (i = 0; i <= n; i++) due.push(0);
+  D.items.forEach(function(x){
+    var p = x.policy, pays = p && p.pays, w = part(x.owner), worth = x.amount * w; if (!w) return;
+    if (x.debt) debt += worth;
+    else if (isPolicy(x)){
+      if (pays){
+        for (t = mi(p.start); p.premium && t <= (p.end ? mi(p.end) : mi(p.start)); t += 12 / p.times) if (t > now && t < now + n) due[t - now] += p.premium * p.rate * w;
+        pays.forEach(function(v, y){ t = mi(p.start) + 12 * (y + 1); if (t > now && t < now + n) due[t - now] -= v * p.rate * w; });
+        t = Math.min(p.cash.length, Math.floor((now + n - mi(p.start)) / 12)); plan += n && t > 0 ? p.cash[t - 1] * p.rate * w : worth;
+      } else {
+        var m = p ? p.premium * p.times / 12 * p.rate * w : 0, k = p && p.end ? Math.min(n, Math.max(0, mi(p.end) - now)) : n; for (i = 0; i < k; i++) due[i] += m; plan += after(worth, m, k);
+      }
+    }
+    else if (x.mode === 'stock' || x.mode === 'fund'){ if (x.owner === '共同') own += worth; else mine += worth; }
+    else if (x.category === '銀行存款' || x.category === '現金') cash += worth;
+    else rest += worth;
+  });
+  var list = (who ? [who] : ['夫', '妻']).reduce(function(l, k){ return l.concat(pensions(k, pRate()).list); }, []), spend = av ? sum(av.records, function(x){ return spent(x) ? x.amount * part(payer(x)) : 0; }) / av.months : 0;
+  // 固定支出設成「共同」的項目（例如房租），以前記在一個人名下的也各算一半
+  function payer(x){ return (D.fixed || []).some(function(f){ return f.owner === '共同' && f.group === x.group && f.cat === x.cat; }) ? '共同' : x.owner; }
+  function wage(x){ return !x ? 0 : who ? x[who === '夫' ? 'husband' : 'wife'] + x.other / 2 : incomeSum(x); }
+  for (i = 0; i < n; i++){
+    var m2 = im(now + i); if (av) cash += wage(incomeOf(m2)) - spend;
+    cash -= (i < last ? putH : 0) + putW + solo + due[i]; list.forEach(function(x){ if (x.lump ? x.start === m2 : av && x.start <= m2 && (!x.end || m2 <= x.end)) cash += x.amount; });
+    if (cash < 0 && !short) short = m2;
+  }
+  own = after(own, putW, n) + after(0, putH, last); mine = after(mine, solo, n);
+  return { n: n, cash: cash, own: own, mine: mine, plan: plan, rest: rest, debt: debt, spend: spend, net: cash + own + mine + plan + rest - debt, short: short };
+}
+function putOf(g){ return (g.putH || 0) + (g.putW || 0) + (g.soloW || 0); }
+/** 資產全貌：並列現在和退休時，再列退休後的固定收入。 */
+function outlookCard(v){
+  var g = goalsByDate().filter(function(x){ return x.type === '退休'; })[0], c = card('資產全貌'); if (!g) return;
+  var now = D.today.slice(0, 7), av = average(), a = at(0, '', true), rates = [0, g.rate / 2, g.rate].filter(function(x, i, l){ return l.indexOf(x) === i; }), os = ahead(''), u = el('ul', 'small');
+  function at(x, who, today){ return outlook(today ? Object.assign({}, g, { month: now }) : g, x, who); }
+  function ahead(who){ return mi(g.month) > mi(now) ? rates.map(function(x){ return at(x, who); }) : []; }
+  function wan(n){ return Math.round(n / 10000).toLocaleString('zh-TW'); }
+  function say(s){ add(u, el('li', '', s)); }
+  add(c, lines2('現在的淨資產', a.net)); if (os.length) add(c, lines2('退休時的淨資產', os[0].net, os[os.length - 1].net));
+  function lines2(name, x, y){ var s = add(el('div', 'split'), el('span', '', name), el('b', 'num', (y === undefined || wan(x) === wan(y) ? '' : wan(x) + ' 到 ') + wan(y === undefined ? x : y) + ' 萬')); s.style.justifyContent = 'space-between'; return s; }
+  function part(title, a, os){
+    var rows = [['銀行存款', 'cash'], ['共同投資', 'own'], ['個人投資', 'mine'], ['保單', 'plan'], ['其他資產', 'rest'], ['負債', 'debt'], ['淨資產', 'net']].filter(function(k){ return k[1] === 'net' || [a].concat(os).some(function(o){ return o[k[1]]; }); });
+    var d = table(['萬元', '現在'].concat(os.length ? rates.map(function(x){ return x + '%'; }) : []), rows.map(function(k){ return [k[0]].concat([a].concat(os).map(function(o){ return wan(k[1] === 'debt' ? -o.debt : o[k[1]]); })); }));
+    d.open = true; d.firstChild.textContent = title; d.querySelector('tr:last-child').style.fontWeight = '700';
+    [].forEach.call(d.querySelectorAll('td'), function(x){ if (/^[-−]/.test(x.textContent)) x.style.color = 'var(--bad)'; }); add(c, d);
+  }
+  part('兩人合計', a, os); if (os.length && os[0].short) add(c, el('p', 'err', '照這樣投入，兩人的存款到 ' + mName(os[0].short) + '會不夠。請減少每月投入，或檢查收入和支出。'));
+  ['夫', '妻'].forEach(function(who){
+    var o = ahead(who); part(who + '的部分', at(0, who, true), o);
+    if (o.length && o[0].short) add(c, el('p', 'err', who + '的存款到 ' + mName(o[0].short) + '會不夠，負數要由另一半的存款補，或減少' + who + '的每月投入。'));
+  });
+  if (os.length){
+    say('各欄是 ' + mName(g.month) + '退休時的金額。' + rates.map(function(x){ return x + '%'; }).join('、') + ' 是假設的投資年報酬率，最高的是退休目標裡的設定，不是保證。');
+    say('夫、妻的部分是假設：共同的資產、保費和支出各算一半，每月投入算在投入的人。其他支出依記帳的費用對象。');
+    say(av ? '存款的推算：每月收入減去最近 ' + av.months + ' 個月的平均支出 ' + money(av.expense) + '，再減去每月投入和保費。收入和支出都假設不變。' : '還沒有收入設定或完整月份的紀錄，所以存款只扣每月投入和保費。');
+    if (a.plan) say('有給付表的保單用當時的解約金，不含紅利。');
+    say('勞保年金和勞退是按月領的收入，沒有算進資產。旅遊動用獲利會讓共同投資變少。');
+    say('下面的退休試算只算現在的共同投資，沒有算每月投入，所以比較保守。');
+    lines(c, [['夫每月投入共同投資', g.putH ? money(g.putH) : '還沒填']].concat(g.stopH ? [['夫最後投入的月份', mName(g.stopH)]] : [], [['妻每月投入共同投資', g.putW ? money(g.putW) : '還沒填'], ['妻每月投入個人投資', g.soloW ? money(g.soloW) : '還沒填']]));
+    var b = btn(putOf(g) ? '調整每月投入' : '填每月投入', putOf(g) ? '' : 'primary', function(){ openGoal(g); }); b.style.margin = '4px 0 16px'; add(c, b);
+  }
+  var x = calc(g, now), ps = pensions('夫', g.rate).list.concat(pensions('妻', g.rate).list).filter(function(y){ return !y.lump; }).map(function(y){ return [y.who + '・' + y.name, y.start, y.amount]; });
+  g.plan.forEach(function(y){ var i = (y.pays || []).findIndex(function(z, k){ return z > 0 && mi(y.start) + 12 * (k + 1) >= mi(now); }); if (i >= 0) ps.push(['保單生存金', im(mi(y.start) + 12 * (i + 1)), y.pays[i] * y.rate / 12]); });
+  if (ps.length){
+    var f = table(['項目', '開始', '每月'], ps.sort(function(p, q){ return p[1] < q[1] ? -1 : 1; }).map(function(y){ return [y[0], y[1].replace('-', '/'), money(y[2]).replace('$', '')]; }));
+    f.open = true; f.firstChild.textContent = '退休後每月的固定收入'; add(c, f); lines(c, [['退休第一年每月生活費', money(x.cost(0) / 12 + g.other / 12 * Math.pow(1 + g.inflation / 100, x.n / 12))]]);
+  }
+  add(c, u); add(v, c);
+}
+
 // 目標
 function viewGoals(v){
   var now = D.today.slice(0, 7), av = average(), left = av ? Math.max(0, av.left) : 0, need = 0, list = goalsByDate();
-  tripCard(v, true);
+  outlookCard(v); tripCard(v, true);
   add(v, btn('＋ 新增目標', 'primary wide', function(){ openGoal(null); })); retireCard(v);
   if (!list.length){ add(v, add(card(), el('p', '', '還沒有目標。'), el('p', 'small', '例如「紐西蘭旅行」填總費用和出發月份，「退休生活費」填每月要花多少、兩人的退休年月和保單，APP 會算出每月要存多少。'))); return; }
   list.forEach(function(g){ need += calc(g, now).monthly; });
@@ -1428,14 +1508,15 @@ function openGoal(g){
   });
   var pay = field('用什麼錢支付', select([['', '自己存（填已準備的金額）'], ['w', '旅遊錢包（共同投資獲利）']], o.wallet ? 'w' : ''), 'gPay');
   var years = field('退休後要支應幾年', input(o.years || 25, 'numeric'), 'gYears'), other = field('其他每月收入（「退休後的收入」沒有的才填）', input(Math.round(o.other / 12), 'numeric'), 'gOther'), rate = field('假設年報酬率 %', input(o.rate, 'decimal'), 'gRate'), inf = field('假設通膨率 %', input(o.inflation, 'decimal'), 'gInf');
-  var extra = add(el('div'), plan, years, other, add(el('div', 'pair'), rate, inf), el('p', 'small', '報酬率和通膨率只是假設。保單要扣管理費和保險成本，報酬率請填扣掉費用後的保守數字。有逐年給付表的保單直接用保單上的金額，不受報酬率影響。'));
+  var putH = field('夫每月投入共同投資', input(o.putH || 0, 'numeric'), 'gPutH'), stopH = field('夫投入到（空白＝退休）', input(o.stopH || '', '', { type: 'month' }), 'gStopH'), putW = field('妻每月投入共同投資', input(o.putW || 0, 'numeric'), 'gPutW'), soloW = field('妻每月投入個人投資', input(o.soloW || 0, 'numeric'), 'gSoloW');
+  var extra = add(el('div'), add(el('div', 'pair'), putH, stopH), add(el('div', 'pair'), putW, soloW), el('p', 'small', '用來推算「資產全貌」裡退休時的資產，不會自動記帳。妻的投入算到退休。個人投資是指妻自己名下的，已經算在共同投資的不要重複填。'), plan, years, other, add(el('div', 'pair'), rate, inf), el('p', 'small', '報酬率和通膨率只是假設。保單要扣管理費和保險成本，報酬率請填扣掉費用後的保守數字。有逐年給付表的保單直接用保單上的金額，不受報酬率影響。'));
   function sync(){ var r = type.input.value === '退休'; extra.hidden = !r; pay.hidden = r; saved.hidden = !r && pay.input.value === 'w'; target.firstChild.textContent = r ? '退休後每月生活費（用今天的幣值）' : '需要的總金額'; mon.hidden = r; stops.hidden = !r; mon.firstChild.textContent = '需要用錢的年月'; saved.firstChild.textContent = r ? '保單和共同投資以外，已經準備好的金額' : '已經準備好的金額'; }
   type.input.onchange = pay.input.onchange = sync; sync(); add(b, type, name, target, mon, stops, pay, saved, extra);
   open({ title: g ? '編輯目標' : '新增目標', body: b, save: function(){
     var r = type.input.value === '退休', x = { type: type.input.value, name: need(name.input.value.trim(), '請輸入名稱。'), target: need(needNum(target.input.value, '請輸入金額。'), '請輸入金額。'), month: r ? need([hus.input.value, wife.input.value].sort()[1], '請至少填一個人的退休年月。') : need(mon.input.value, '請選擇年月。'), saved: needNum(saved.input.value || '0', '已準備的金額不正確。'), rate: 0, inflation: 0, years: 0, other: 0 };
     if (!/^20\d\d-(0[1-9]|1[0-2])$/.test(x.month)) throw '年月請輸入像 2027-10 的格式。';
     if (r && [hus.input.value, wife.input.value].some(function(m){ return m && !/^20\d\d-(0[1-9]|1[0-2])$/.test(m); })) throw '年月請輸入像 2042-10 的格式。';
-    if (r){ x.husband = hus.input.value; x.wife = wife.input.value; x.policies = checks.filter(function(k){ return k[1].checked; }).map(function(k){ return k[0]; }); x.years = needNum(years.input.value, '請輸入年數。'); x.target *= 12; x.other = 12 * needNum(other.input.value || '0', '其他收入不正確。'); x.rate = needNum(rate.input.value, '請輸入年報酬率。'); x.inflation = needNum(inf.input.value, '請輸入通膨率。'); }
+    if (r){ x.putH = needNum(putH.input.value || '0', '每月投入的金額不正確。'); x.putW = needNum(putW.input.value || '0', '每月投入的金額不正確。'); x.soloW = needNum(soloW.input.value || '0', '每月投入的金額不正確。'); x.stopH = stopH.input.value; if (x.stopH && !/^20\d\d-(0[1-9]|1[0-2])$/.test(x.stopH)) throw '停止投入的年月請輸入像 2029-02 的格式。'; x.husband = hus.input.value; x.wife = wife.input.value; x.policies = checks.filter(function(k){ return k[1].checked; }).map(function(k){ return k[0]; }); x.years = needNum(years.input.value, '請輸入年數。'); x.target *= 12; x.other = 12 * needNum(other.input.value || '0', '其他收入不正確。'); x.rate = needNum(rate.input.value, '請輸入年報酬率。'); x.inflation = needNum(inf.input.value, '請輸入通膨率。'); }
     else if (pay.input.value === 'w'){ x.wallet = true; x.saved = 0; }
     return ['saveGoal', g ? g.id : '', x];
   }, del: g && { name: g.name, req: ['deleteGoal', g.id], undo: ['deleteGoal', g.id, true] } });
