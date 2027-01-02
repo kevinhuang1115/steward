@@ -432,10 +432,10 @@ function viewDash(v){
   c = card(o.income ? '支出分類（佔收入）' : '支出分類（佔支出）'); add(c, spend.length ? bars(spend, o.income || o.expense) : el('p', 'small', '這個月還沒有支出紀錄。'), btn('支出統計', 'wide', openStat)); add(v, c);
   var tagged = []; o.records.forEach(function(r){ if (!r.income) (r.tags || []).forEach(function(t){ tagged.push({ tag: t, amount: r.amount }); }); });
   if (tagged.length){ c = card(o.income ? '標籤支出（佔收入）' : '標籤支出（佔支出）'); add(c, bars(groupBy(tagged, function(x){ return x.tag; }), o.income || o.expense)); add(v, c); }
-  var ms = []; for (var i = 5; i >= 0; i--) ms.push(addMonths(month, -i));
+  var ms = []; for (var i = 11; i >= 0; i--) ms.push(addMonths(month, -i));
   var os = ms.map(ofMonth);
   if (os.some(function(x){ return x.records.length; })){
-    c = card('近 6 個月收支'); add(c, chart('column', ms, (os.some(function(x){ return x.income; }) ? [{ name: '收入', color: 'var(--s1)', values: os.map(function(x){ return x.income; }) }] : []).concat([{ name: '支出', color: 'var(--s2)', values: os.map(function(x){ return x.expense; }) }]))); add(v, c);
+    c = card('近一年收支'); add(c, chart('column', ms, (os.some(function(x){ return x.income; }) ? [{ name: '收入', color: 'var(--s1)', values: os.map(function(x){ return x.income; }) }] : []).concat([{ name: '支出', color: 'var(--s2)', values: os.map(function(x){ return x.expense; }) }]))); add(v, c);
   }
   c = card('每月 1 日淨資產');
   var hist = D.months.slice(-12);
