@@ -230,24 +230,25 @@ function im(t){ return Math.floor(t / 12) + '-' + ('0' + (t % 12 + 1)).slice(-2)
  * 有給付表的保單只算生存金，不再把解約金也算成可以花的錢；紅利不保證，另外列在 bonus。
  */
 function calcRetire(g, m, n){
-  var r = Math.pow(1 + g.rate / 100, 1 / 12) - 1, inf = 1 + g.inflation / 100, up = Math.pow(inf, n / 12), now = mi(m), R = now + n, Y = Math.round(g.years), grown = g.saved * Math.pow(1 + r, n), early = 0, sure = [], more = [], k;
+  var r = Math.pow(1 + g.rate / 100, 1 / 12) - 1, inf = 1 + g.inflation / 100, up = Math.pow(inf, n / 12), now = mi(m), R = now + n, Y = Math.round(g.years), grown = g.saved * Math.pow(1 + r, n), early = 0, sure = [], more = [], once = [], parts = [], k;
   function annuity(k){ return r ? (Math.pow(1 + r, k) - 1) / r : k; }
-  var ann = annuity(n); for (k = 0; k < Y; k++){ sure.push(0); more.push(0); }
+  var ann = annuity(n); for (k = 0; k < Y; k++){ sure.push(0); more.push(0); parts.push({}); }
+  function get(y, name, v){ sure[y] += v; parts[y][name] = (parts[y][name] || 0) + v; }
   (g.plan || []).forEach(function(x){
     if (!x.pays){ k = x.end ? Math.min(n, Math.max(0, mi(x.end) - now)) : n; grown += x.value * Math.pow(1 + r, n) + x.pay * annuity(k) * Math.pow(1 + r, n - k); return; }
-    x.pays.forEach(function(v, i){ var t = mi(x.start) + 12 * (i + 1), y = Math.floor((t - R) / 12); if (!v || t < now) return; if (t < R) early += v * x.rate; else if (y < Y){ sure[y] += v * x.rate; more[y] += x.bonus * x.rate; } });
+    x.pays.forEach(function(v, i){ var t = mi(x.start) + 12 * (i + 1), y = Math.floor((t - R) / 12); if (!v || t < now) return; if (t < R) early += v * x.rate; else if (y < Y){ get(y, '保單生存金', v * x.rate); more[y] += x.bonus * x.rate; } });
   });
   var list = pensions('夫', g.rate).list.concat(pensions('妻', g.rate).list);
   list.forEach(function(x){
     var s = mi(x.start), e = x.end ? mi(x.end) : 1e9, y = Math.floor((s - R) / 12);
-    if (x.lump){ if (s < now) return; if (s < R) grown += x.amount * Math.pow(1 + r, R - s); else if (y < Y) sure[y] += x.amount; return; }
-    for (var t = Math.max(R, s); t < R + Y * 12 && t <= e; t++) sure[Math.floor((t - R) / 12)] += x.amount * (x.index ? Math.pow(inf, Math.floor((t - s) / 12)) : 1);
+    if (x.lump){ if (s < now) return; if (s < R) grown += x.amount * Math.pow(1 + r, R - s); else if (y < Y){ sure[y] += x.amount; once.push({ who: x.who, name: x.name, month: x.start, amount: x.amount, year: y }); } return; }
+    for (var t = Math.max(R, s); t < R + Y * 12 && t <= e; t++) get(Math.floor((t - R) / 12), x.who + '・' + x.name, x.amount * (x.index ? Math.pow(inf, Math.floor((t - s) / 12)) : 1));
   });
   function cost(target, k){ return Math.max(0, target - g.other) * up * Math.pow(inf, k); }
   // 前面幾年的缺口不能用後面才領到的錢補，所以取累計缺口最大的那一年
   function fundOf(target, bonus){ for (var k = 0, run = 0, top = 0; k < Y; k++){ run += (cost(target, k) - sure[k] - (bonus ? more[k] : 0)) / Math.pow(1 + g.rate / 100, k); top = Math.max(top, run); } return top; }
   function out(bonus){ var fund = fundOf(g.target, bonus), gap = Math.max(0, fund - grown); return { n: n, fund: fund, have: grown, gap: gap, monthly: gap < 1 ? 0 : n ? gap / ann : gap }; }
-  var x = out(false); x.early = early; x.sure = sure; x.more = more; x.cost = function(k){ return cost(g.target, k); };
+  var x = out(false); x.early = early; x.sure = sure; x.more = more; x.once = once; x.parts = parts; x.cost = function(k){ return cost(g.target, k); };
   if (more.some(Boolean)) x.bonus = out(true);
   x.afford = function(pay){ var a = 0, b = 1e9, c; for (var i = 0; i < 60; i++){ c = (a + b) / 2; if (fundOf(c) <= grown + pay * ann) a = c; else b = c; } return a; };
   return x;
@@ -965,9 +966,14 @@ function viewGoals(v){
         if (x.early) add(c, el('p', 'small', '退休前就會領到生存金合計 ' + money(x.early) + '，沒有算進準備金額。如果會存下來，準備會更充裕。'));
         if (av && !av.records.some(function(r){ return !r.income && r.cat === SAVING; }) && g.plan.some(function(y){ return y.item.policy && y.item.policy.premium; })) add(c, el('p', 'small', '這些保單的保費請記在「退休保費」，或設成每月固定支出，結餘才會正確。'));
       } else add(c, el('p', 'small', '還沒有選保單。先在資產頁新增保單，再按「編輯目標」勾選。'), btn('＋ 新增保單', '', function(){ openItem(null, '保單'); }));
-      var ys = []; for (var i = 0; i < g.years; i += 5) ys.push(i);
-      var flow = table(['年', '每月生活費', '每月收入', '每月不足'], ys.map(function(i){ var a = x.cost(i) / 12 + g.other / 12 * Math.pow(1 + g.inflation / 100, x.n / 12 + i), s = x.sure[i] / 12 + g.other / 12 * Math.pow(1 + g.inflation / 100, x.n / 12 + i); return [String(Math.floor((mi(now) + x.n) / 12) + i), money(a), money(s), money(Math.max(0, a - s))]; }));
-      flow.firstChild.textContent = '退休後每 5 年的生活費和收入'; add(c, flow);
+      // 每年一列；一次領的錢不算進每月收入，另外列出
+      var ys = []; for (var i = 0; i < Math.round(g.years); i++) ys.push(i);
+      var flow = table(['年', '生活費', '收入', '不足'], ys.map(function(i){ var o = otherAt(i), a = x.cost(i) / 12 + o, s = sum(Object.keys(x.parts[i]), function(k){ return x.parts[i][k]; }) / 12 + o; return [String(Math.floor((mi(now) + x.n) / 12) + i), money(a), money(s), money(Math.max(0, a - s))]; }), function(i){
+        return function(){ var b = el('div'), l = Object.keys(x.parts[i]).sort().map(function(k){ return [k, money(x.parts[i][k] / 12)]; }); if (g.other) l.push(['其他收入', money(otherAt(i))]); lines(b, l.length ? l : [['這一年還沒有收入', '']]); return b; };
+      });
+      function otherAt(i){ return g.other / 12 * Math.pow(1 + g.inflation / 100, x.n / 12 + i); }
+      flow.firstChild.textContent = '退休後逐年的每月生活費和收入'; add(flow, el('p', 'small', '點年份可以看夫、妻各自的收入。每一列是從 ' + Number(im(mi(now) + x.n).slice(5)) + ' 月起算的 12 個月，金額是那一年的每月平均，生活費已經加上物價上漲。'));
+      x.once.forEach(function(o){ add(flow, el('p', 'small', o.who + '・' + o.name + '：' + mName(o.month) + '一次領 ' + money(o.amount) + '，沒有算進每月收入，但已經算進試算。')); }); add(c, flow);
       var rates = [0, 2, 4, 6]; if (rates.indexOf(g.rate) < 0) rates = rates.concat(g.rate).sort(function(a, b){ return a - b; });
       var t = table(['每年報酬率', '準備到', '每月再存'], rates.map(function(r){ var y = calc(Object.assign({}, g, { rate: r }), now); return [r + '%' + (r === g.rate ? '（目前）' : ''), y.fund ? Math.min(100, Math.floor(y.have / y.fund * 100)) + '%' : '100%', money(y.monthly)]; }));
       t.firstChild.textContent = '報酬率不同時'; add(c, t);
