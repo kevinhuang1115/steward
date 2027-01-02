@@ -968,11 +968,13 @@ function viewGoals(v){
       } else add(c, el('p', 'small', '還沒有選保單。先在資產頁新增保單，再按「編輯目標」勾選。'), btn('＋ 新增保單', '', function(){ openItem(null, '保單'); }));
       // 每年一列；一次領的錢不算進每月收入，另外列出
       var ys = []; for (var i = 0; i < Math.round(g.years); i++) ys.push(i);
-      var flow = table(['年', '生活費', '收入', '不足'], ys.map(function(i){ var o = otherAt(i), a = x.cost(i) / 12 + o, s = sum(Object.keys(x.parts[i]), function(k){ return x.parts[i][k]; }) / 12 + o; return [String(Math.floor((mi(now) + x.n) / 12) + i), money(a), money(s), money(Math.max(0, a - s))]; }), function(i){
+      var flow = table(['年', '生活費', '收入', '不足'], ys.map(function(i){ var o = otherAt(i), a = x.cost(i) / 12 + o, s = sum(Object.keys(x.parts[i]), function(k){ return x.parts[i][k]; }) / 12 + o; return [String(Math.floor((mi(now) + x.n) / 12) + i)].concat([a, s, Math.min(0, Math.round(s - a))].map(function(v){ return money(v).replace('$', ''); })); }), function(i){
         return function(){ var b = el('div'), l = Object.keys(x.parts[i]).sort().map(function(k){ return [k, money(x.parts[i][k] / 12)]; }); if (g.other) l.push(['其他收入', money(otherAt(i))]); lines(b, l.length ? l : [['這一年還沒有收入', '']]); return b; };
       });
+      // 不足的月份用負數和紅字
+      [].forEach.call(flow.querySelectorAll('td:last-child'), function(d){ if (/[-−]/.test(d.textContent)) d.style.color = 'var(--bad)'; });
       function otherAt(i){ return g.other / 12 * Math.pow(1 + g.inflation / 100, x.n / 12 + i); }
-      flow.firstChild.textContent = '退休後逐年的每月生活費和收入'; add(flow, el('p', 'small', '點年份可以看夫、妻各自的收入。每一列是從 ' + Number(im(mi(now) + x.n).slice(5)) + ' 月起算的 12 個月，金額是那一年的每月平均，生活費已經加上物價上漲。'));
+      flow.firstChild.textContent = '退休後逐年的每月生活費和收入'; add(flow, el('p', 'small', '單位是元，點年份可以看夫、妻各自的收入。每一列是從 ' + Number(im(mi(now) + x.n).slice(5)) + ' 月起算的 12 個月，金額是那一年的每月平均，生活費已經加上物價上漲。'));
       x.once.forEach(function(o){ add(flow, el('p', 'small', o.who + '・' + o.name + '：' + mName(o.month) + '一次領 ' + money(o.amount) + '，沒有算進每月收入，但已經算進試算。')); }); add(c, flow);
       var rates = [0, 2, 4, 6]; if (rates.indexOf(g.rate) < 0) rates = rates.concat(g.rate).sort(function(a, b){ return a - b; });
       var t = table(['每年報酬率', '準備到', '每月再存'], rates.map(function(r){ var y = calc(Object.assign({}, g, { rate: r }), now); return [r + '%' + (r === g.rate ? '（目前）' : ''), y.fund ? Math.min(100, Math.floor(y.have / y.fund * 100)) + '%' : '100%', money(y.monthly)]; }));
